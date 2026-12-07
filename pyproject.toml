@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "a1-mini-monitor"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "paho-mqtt==2.1.0",
+    "Pillow>=11,<14",
+    "numpy>=1.26,<3",
+    "keyring>=25.6,<26",
+    "keyrings.alt>=5",
+]
+
+[tool.setuptools]
+packages = ["a1_mini_monitor"]
+
+[tool.setuptools.package-data]
+a1_mini_monitor = ["web/*.html", "web/*.js", "schemas/*.json"]
