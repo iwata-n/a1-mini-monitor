@@ -1,0 +1,16 @@
+<details id="printPreview"><summary>造形データの3Dプレビュー</summary>
+<p id="printPreviewStatus" role="status"></p>
+<canvas id="printPreviewCanvas" aria-label="現在の造形の3Dプレビュー" hidden></canvas>
+<div id="printPreviewControls" hidden>
+<button type="button" id="printPreviewReset">視点をリセット</button>
+<p>ドラッグで回転、ホイール・ピンチで拡縮、Shift＋ドラッグ・中ボタンドラッグで移動。</p>
+</div></details>
+<style>
+#printPreview{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+#printPreview summary{cursor:pointer;font-weight:600}
+#printPreview p{font-size:13px;margin:7px 0;color:var(--gray)}
+#printPreviewCanvas{display:block;width:100%;height:clamp(210px,33vw,320px);border-radius:6px;background:#e5eee9;touch-action:none;cursor:grab}
+#printPreviewCanvas:active{cursor:grabbing}
+#printPreviewReset{width:auto;min-height:38px;margin:8px 0 0;padding:5px 10px;font-size:13px}
+</style>
+<script src="/print-preview.js"></script>

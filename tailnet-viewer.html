@@ -1,0 +1,55 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A1 mini 造形監視</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABlBMVEUAgFv///8IM6fsAAAARElEQVR42mNgQAWMjAz4wagCGinAVI8swggCOBUwMmKVhyhgxCWLJMeI0414ZBmJkWXAazEuj6OYi10B/qAbTVHUUQAACU4Ag8FwoRsAAAAASUVORK5CYII=">
+<style>
+*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;background:#f4f7f5;color:#19382c;margin:0}
+main{max-width:54rem;margin:auto;padding:1.5rem 1rem}header{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+h1{font-size:1.55rem}h2{font-size:1.1rem;margin:0 0 .6rem}section{background:white;padding:1rem 1.25rem;margin:1rem 0;border:1px solid #d6e3da;border-radius:.6rem}
+img{width:100%;height:auto;border-radius:.3rem}p{margin:.4rem 0}small{color:#4e6658}
+</style><header class="guest-header"><strong>A1 mini</strong><span id="phase" role="status">接続中</span></header>
+<main class="monitor-dashboard"><section class="camera-card"><div class="camera-head"><h1>ライブカメラ</h1></div><img id="camera" alt="A1 miniのライブ映像" hidden><div class="instrument-jump"><p id="cameraStatus"></p><a href="#printerData">本体データへ ↓</a></div></section>
+<div class="job-rail"><section class="job-card" aria-label="印刷状況"></section>
+<section class="inspection-card"><h2>造形チェック</h2><p id="verdict" role="status"></p><details id="inspectionDetail" hidden><summary>確認の詳細</summary><p id="reason"></p><p id="progress"></p></details><small id="timing"></small></section></div>
+<!--printer-telemetry-->
+</main>
+<script>
+const el = id => document.getElementById(id);
+const img = el('camera');
+const phases = {checking:'確認中',waiting:'監視中',stopping:'停止処理中',stopped:'停止中'};
+const events = {startup_wait:'造形開始の確認中',idle:'印刷待ち',quality_skip:'鮮明な写真を待っています',analysis_error:'AI判定エラー',printer_error:'プリンター接続エラー',job_changed:'次の印刷を検出',cancelled:'監視停止',recheck_blocked:'本体の状態を確認中',recheck_ended:'自動再確認を終了'};
+const verdicts = {ok:'異常の兆候なし',suspect:'異常の疑い',unclear:'判定困難'};
+const clock = date => new Date(date).toLocaleTimeString('ja-JP');
+img.onerror = () => {img.removeAttribute('src');img.hidden=true;el('cameraStatus').textContent='映像に再接続しています…';};
+async function refresh(){
+  try {
+    const response = await fetch('/status',{cache:'no-store'});
+    if (!response.ok) throw Error();
+    const s = await response.json(), p=s.preview, r=s.last || {};
+    const job = s.print_progress || {};
+    renderPrinterTelemetry(job, s.phase, s.print_history, s.history_id);
+    el('phase').textContent=phases[s.phase] || s.phase;
+    if (p?.state==='ready') {
+      if (img.getAttribute('src')!==p.url) img.src=p.url;
+      img.hidden=false;
+      el('cameraStatus').textContent=(job.state==='PAUSE'?'印刷一時停止中 · ':'')+'最終受信 '+clock(p.time);
+    } else {
+      img.hidden=true;img.removeAttribute('src');
+      el('cameraStatus').textContent=p?.state==='error'?'カメラに再接続しています…':p?.state==='connecting'?'カメラに接続しています…':s.phase==='stopped'?'監視停止中です。':'印刷開始を待っています。';
+    }
+    const result=r.event==='idle' && r.printer_state==='PAUSE' ? '印刷一時停止中' : verdicts[r.verdict] || events[r.event] || '確認待ち';
+    el('verdict').textContent=r.resume_confirmed === undefined
+      ? (r.recheck && r.event!=='recheck_ended' ? '再確認 · ' : '') + result : r.action_status;
+    el('reason').textContent=[r.reason,r.resume_confirmed === undefined && r.action_status].filter(Boolean).join('\n');
+    el('progress').textContent=r.progress ? '判定時点 · '+r.progress : '';
+    const alert=Boolean(r.verdict==='suspect'||['analysis_error','printer_error'].includes(r.event)||r.resume_confirmed===false);
+    el('verdict').dataset.tone=alert?'alert':r.verdict==='ok'?'ok':'neutral';
+    const detail=el('inspectionDetail'), key=(r.time||'')+String(alert);
+    detail.hidden=!r.progress&&!r.reason&&!r.action_status;
+    if(detail.dataset.key!==key){detail.open=alert;detail.dataset.key=key;}
+    const aiStatus = s.ai_enabled === false ? 'AI異常検知 OFF' : '監視間隔 '+s.minutes+'分';
+    el('timing').textContent=[r.time && '最終確認 '+clock(r.time),s.next_check && (s.recheck_pending ? '異常の再確認 ' : '次回確認 ')+clock(s.next_check * 1000),aiStatus].filter(Boolean).join(' · ');
+  } catch {el('phase').textContent='監視サービスに再接続中';renderPrinterTelemetry({},'offline');}
+  finally {setTimeout(refresh,2000);}
+}
+refresh();
+</script></html>

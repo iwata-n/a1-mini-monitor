@@ -1,0 +1,162 @@
+<main class="monitor-dashboard"><section class="camera-card">
+<div class="camera-head"><h1>ライブカメラ</h1><button type="button" id="stop" hidden>監視を停止</button><a class="start-link" id="configure" href="/settings" hidden>監視を開始</a></div>
+<p id="message" role="alert" hidden></p>
+<div class="preview" id="preview"><img id="cameraImage" alt="A1 miniのライブ映像" hidden><div class="instrument-jump"><p id="cameraStatus" role="status">接続中…</p><a href="#printerData">本体データへ ↓</a></div></div>
+<details id="modelPanel" hidden><summary>造形の参照図 <span id="modelState"></span></summary><p id="modelCaption"></p>
+<img id="modelDiagram" alt="現在の印刷に対応する予定押出経路" hidden>
+<p id="modelLegend" hidden>灰色は前層まで、緑は現在層の予定経路です。</p></details></section>
+<div class="job-rail"><section class="job-card" aria-label="印刷状況"></section>
+<section class="inspection-card" aria-labelledby="inspectionTitle">
+<div class="instrument-heading"><h2 id="inspectionTitle">造形チェック</h2><span id="interval" class="instrument-caption"></span></div>
+<button id="aiDetection" type="button" role="switch" aria-label="AI異常検知" aria-checked="false" hidden>AI異常検知 <span id="aiDetectionState" aria-hidden="true"></span></button>
+<p id="result" role="status">監視を開始すると結果を表示します。</p>
+<details id="inspectionDetail" hidden><summary>確認の詳細</summary><p id="resultDetail"></p><p id="eventStatus" hidden></p></details>
+<div class="check-times"><span>最終確認 <time id="last">—</time></span><span id="nextRow" hidden><span id="nextLabel">次回</span> <time id="nextCheck"></time></span></div>
+<div class="check-links"><a href="/anomalies">異常検知の写真</a><a id="postedMessage" hidden target="_blank" rel="noopener noreferrer">Slackで確認</a></div>
+<!--print-preview-->
+</section></div>
+<!--printer-telemetry-->
+</main>
+<style>
+#aiDetection{width:auto;min-height:40px;margin:0;padding:5px 10px;font-size:14px;border:1px solid var(--teal)}
+#aiDetection[aria-checked=false]{background:#f8faf9;color:var(--teal)}
+</style>
+<script>
+const verdicts = {ok:'異常の兆候なし',suspect:'異常の疑い',unclear:'判定困難'};
+function renderPreview(preview, paused) {
+  const panel = el('preview'), img = el('cameraImage'), status = el('cameraStatus');
+  if (!preview) {
+    img.removeAttribute('src'); img.hidden = true;
+    delete panel.dataset.key;
+    panel.dataset.error = false;
+    status.textContent = '監視停止中です。';
+    return;
+  }
+  const key = preview.url || preview.state;
+  if (preview.state === 'ready') {
+    status.textContent = (paused ? '印刷一時停止中 · ' : '') + '最終受信 ' + new Date(preview.time).toLocaleTimeString('ja-JP');
+  }
+  if (panel.dataset.key === key) return;
+  panel.dataset.key = key;
+  panel.dataset.error = preview.state === 'error';
+  img.hidden = true;
+  img.onload = img.onerror = null;
+  img.removeAttribute('src');
+  if (preview.state === 'error') {
+    status.textContent = '取得失敗。IPアドレス、LANアクセスコード、カメラのLAN設定を確認してください。 ' + preview.error;
+  } else if (preview.state === 'ready') {
+    img.hidden = false;
+    img.onerror = () => {
+      panel.dataset.key = '';
+      img.hidden = true;
+      status.textContent = '映像に再接続しています…';
+    };
+    img.src = preview.url;
+  } else {
+    status.textContent = preview.state === 'connecting' ? 'カメラに接続しています…' : '印刷開始を待っています。';
+  }
+}
+let referenceKey;
+async function renderReference(version, job, automatic) {
+  const key = JSON.stringify([version, automatic, job.subtask_name, job.gcode_file, job.state, job.layer, job.total]);
+  if (key === referenceKey) return;
+  referenceKey = key;
+  const panel = el('modelPanel'), img = el('modelDiagram'), legend = el('modelLegend');
+  panel.hidden = !version && !automatic;
+  img.hidden = legend.hidden = true;
+  img.removeAttribute('src');
+  const automaticLabel = {fetching:'G-codeを取得中', ready:'積層の開始待ち', unavailable:'自動取得できません'}[automatic?.state];
+  const automaticNote = automatic?.reason || (automatic?.state === 'fetching' ? 'プリンターの印刷キャッシュと全層数を照合しています。' : '');
+  if (!version) {
+    if (!automatic) { panel.open = false; delete panel.dataset.match; }
+    el('modelState').textContent = automaticLabel || '';
+    el('modelCaption').textContent = automaticNote;
+    return;
+  }
+  el('modelCaption').textContent = '参照図を確認中…';
+  try {
+    const response = await fetch('/reference/current');
+    if (!response.ok) throw Error();
+    const view = await response.json();
+    if (key !== referenceKey) return;
+    if (!view) {
+      panel.hidden = !automatic;
+      el('modelState').textContent = automaticLabel || '';
+      el('modelCaption').textContent = automaticNote;
+      delete panel.dataset.match;
+      return;
+    }
+    const info = view.info;
+    const match = version + ':' + String(view.matched);
+    if (panel.dataset.match !== match) { panel.open = Boolean(view.matched); panel.dataset.match = match; }
+    const source = info.source === 'printer' ? 'プリンターから取得したG-code' : '登録3MF';
+    el('modelState').textContent = view.matched ? source : automaticLabel || '対応ジョブ待ち';
+    const details = [info.job];
+    if (info.plate != null) details.push('プレート' + info.plate);
+    if (view.matched) {
+      details.push('第' + view.layer + (info.layers ? ' / ' + info.layers : '') + '層');
+      if (view.z != null) details.push('予定高さ ' + view.z + ' mm');
+      if (!info.layers && info.view) details.push(info.view);
+      if (view.image_url) { img.src = view.image_url; img.hidden = false; legend.hidden = !info.layers; }
+    } else {
+      details.push('登録3MFは対応するジョブと層の確認待ち');
+      if (automaticNote) details.push(automaticNote);
+    }
+    el('modelCaption').textContent = details.join(' · ');
+  } catch {
+    if (key === referenceKey) { el('modelState').textContent = '再接続中'; el('modelCaption').textContent = '参照図に再接続しています…'; referenceKey = null; }
+  }
+}
+function render(s) {
+  const job = s.print_progress || {};
+  window.printPreview?.update(s.preview_key);
+  renderPrinterTelemetry(job, s.phase, s.print_history, s.history_id, true);
+  const active = s.phase !== 'stopped';
+  const p = s.preferences;
+  const toggle = el('aiDetection'), aiEnabled = p.ai_enabled !== false;
+  showPhase(s);
+  el('configure').hidden = active;
+  toggle.hidden = !active || typeof p.ai_enabled !== 'boolean';
+  toggle.disabled = busy || s.phase === 'stopping';
+  toggle.setAttribute('aria-checked', String(aiEnabled));
+  el('aiDetectionState').textContent = aiEnabled ? 'ON' : 'OFF';
+  el('interval').textContent = aiEnabled ? p.minutes + '分間隔' : '';
+  el('nextRow').hidden = !aiEnabled || !s.next_check || !active;
+  el('nextLabel').textContent = s.recheck_pending ? '異常の再確認' : '次回';
+  if (s.next_check) el('nextCheck').textContent = new Date(s.next_check * 1000).toLocaleTimeString('ja-JP');
+  el('stop').hidden = !active; el('stop').disabled = busy || s.phase === 'stopping';
+  renderReference(s.reference_version, job, s.auto_reference);
+  renderPreview(s.preview, job.state === 'PAUSE');
+  el('eventStatus').hidden = !s.event_status; el('eventStatus').textContent = s.event_status || '';
+  const r = s.last;
+  const posted = el('postedMessage');
+  posted.hidden = !r?.slack_permalink;
+  if (posted.hidden) posted.removeAttribute('href');
+  else posted.href = r.slack_permalink;
+  el('last').textContent = r ? new Date(r.time).toLocaleTimeString('ja-JP') : '—';
+  let text = '監視を開始すると結果を表示します。';
+  if (r) {
+    const events = {startup_wait:'造形開始の確認中',idle:r.printer_state === 'PAUSE' ? '印刷一時停止中' : '印刷待ち（'+r.printer_state+'）', job_changed:'次の印刷を検知しました。撮り直します。', cancelled:'監視を停止しました。', quality_skip:'鮮明な写真が得られず、判定を見送りました。', inspection:verdicts[r.verdict], printer_error:'プリンター接続エラー',analysis_error:'AI判定エラー',recheck_blocked:'本体の状態を確認中',recheck_ended:'自動再確認を終了'};
+    text = (r.recheck && r.event !== 'recheck_ended' ? '再確認 · ' : '') + (events[r.event] || '確認待ち');
+  } else if (active) text = aiEnabled ? 'プリンターの状態を確認しています。' : 'AI判定を休止中です。';
+  el('result').textContent = s.error || (r?.resume_confirmed === undefined ? text : r.action_status);
+  const alert = Boolean(s.error || r?.error || r?.verdict === 'suspect' || r?.resume_confirmed === false);
+  el('result').dataset.tone = alert ? 'alert' : r?.verdict === 'ok' ? 'ok' : 'neutral';
+  const detail = el('inspectionDetail');
+  const extra = [r?.reason || r?.error,r?.model_reference,r?.retaken && '再撮影済み',
+    r?.resume_confirmed === undefined && r?.action_status,r?.slack_status].filter(Boolean).join('\n');
+  el('resultDetail').textContent = extra;
+  detail.hidden = !extra && !s.event_status;
+  const key = (r?.time || '') + String(alert);
+  if (detail.dataset.key !== key) { detail.open = alert; detail.dataset.key = key; }
+}
+el('stop').onclick = () => action('/stop',{});
+el('aiDetection').onclick = () => action('/ai-detection', {
+  ai_enabled: el('aiDetection').getAttribute('aria-checked') !== 'true'
+}, () => { el('aiDetection').hidden = true; });
+poll(render, () => {
+  el('aiDetection').hidden = true;
+  window.printPreview?.update(null);
+  renderPrinterTelemetry({}, 'offline');
+});
+</script>
