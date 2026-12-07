@@ -9,7 +9,7 @@ Python 3.11以降とuvを用意します。macOSでは標準パスにインス�
 macOSで常駐させるには、このリポジトリのルートで次を実行してユーザー用LaunchAgentを登録します。
 
 ```sh
-python3 install_service.py
+python3 -m scripts.install_service
 ```
 
 登録すると [Web画面](http://127.0.0.1:8765/) が利用でき、Macにログインするたびにサービスが起動します。終了したプロセスはlaunchdが再起動します。アプリと実行環境はユーザーの `Library/Application Support/A1 Print Monitor` に保存します。更新時も同じ登録コマンドを使います。保存済みのプリンターと監視設定を自動で読み込みます。手動で「監視を停止」を押すと、Web画面は稼働を続け、次に「監視を開始」を押すまで停止を記憶します。Macのスリープ中やログアウト中は監視も休止します。
@@ -17,7 +17,8 @@ python3 install_service.py
 ターミナルから起動する場合は次を実行します。空の保存先を指定すると、監視が停止した状態で管理画面が起動します。
 
 ```sh
-uv run monitor.py --web --no-browser --output "/path/to/monitor-data"
+uv sync --locked
+uv run --locked -m a1_mini_monitor --web --no-browser --output "/path/to/monitor-data"
 ```
 
 1. 監視画面の左上にあるメニュー（☰）から「設定」を開きます。監視停止中に設定画面を開くと、同じLANのBambuプリンターを約8秒間自動検索します。候補を選ぶとIPアドレスとシリアル番号が入ります。
@@ -27,6 +28,25 @@ uv run monitor.py --web --no-browser --output "/path/to/monitor-data"
 IPアドレスとシリアル番号は監視開始時に保存し、次回から表示します。入力したLANアクセスコードは監視開始時に、OSの資格情報ストアにシリアル番号ごとに保存します。次回は空欄のまま開始できます。コードが変わったら新しい値を入力して開始します。キーチェーンの項目名は「A1 mini 造形監視」です。候補が見つからない場合は「LAN内を検索」で再検索するか、直接入力できます。検索はBambuのSSDP（UDP 1990/2021）を使用します。Macとプリンターを同じLANに接続し、macOSからローカルネットワークへのアクセスを求められたら許可してください。
 
 監視画面は `http://127.0.0.1:8765/`、設定画面は `http://127.0.0.1:8765/settings` です。Tailscaleでも所有者は同じメニューを利用できます。ポートは `--port`、ブラウザの自動起動は `--no-browser` で変更できます。既定のChatGPTログイン方式では、ログイン状態を `codex login status` で確認できます。監視中はMacを起動し、スリープを解除しておきます。
+
+### Linux・WSLでsystemdに登録する
+
+ユーザー用サービスには、チェックアウトにインストールした仮想環境を使います。サービスの作業ディレクトリはホームです。従来の保存先 `~/a1-print-monitor` から設定・履歴を読み込みます。既存サービスで別の保存先を使用している場合は、ユニットを生成するときに `monitor --output /path/to/monitor-data` を指定してください。
+
+```sh
+uv sync --locked --no-editable --reinstall-package a1-mini-monitor
+mkdir -p ~/.config/systemd/user ~/.config/a1-mini-monitor
+python3 -m scripts.systemd_unit monitor > ~/.config/systemd/user/a1-monitor.service
+```
+
+`~/.config/a1-mini-monitor/service.env` に、必要な `BAMBU_CA`、`PYTHON_KEYRING_BACKEND`、Slackの投稿先、Codex CLIを含む `PATH` を設定します。各行は `名前=値` の形式です。既存のサービスを更新する場合は従来の設定を引き継ぎ、ポートが異なる場合は `monitor` の前に `--monitor-port 8766` のように指定します。
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now a1-monitor.service
+```
+
+稼働中のサービスに更新を反映するには、印刷状況を確認したうえで `systemctl --user restart a1-monitor.service` を実行します。
 
 ### 監視画面で印刷と本体の状態を見る
 
@@ -84,7 +104,7 @@ Web監視は、印刷ジョブのファイル名と全層数が届くと、LAN�
 ```sh
 export BAMBU_IP='<printer-ip>'
 export BAMBU_SERIAL='<printer-serial>'
-uv run monitor.py --cli
+uv run --locked -m a1_mini_monitor --cli
 ```
 
 アクセスコードはターミナルに非表示で入力します。Web画面と同じキーチェーンを使い、保存済みの場合はEnterだけで開始できます。1回だけ確認するには `--once` を指定します。引数なしで起動した場合、IPとシリアル番号の環境変数が両方あれば従来のターミナル監視、それ以外はWeb画面を開きます。
@@ -107,7 +127,7 @@ export A1_SLACK_WORKSPACE='<workspace>.slack.com'
 export A1_SLACK_CHANNEL_ID='<channel-id>'
 ```
 
-macOSのLaunchAgentを使う場合は、変数を指定したターミナルから `python3 install_service.py` を実行します。トークンは設定画面から登録します。Incoming Webhookだけを使う場合は、管理画面のWebhook欄から設定します。
+macOSのLaunchAgentを使う場合は、変数を指定したターミナルから `python3 -m scripts.install_service` を実行します。トークンは設定画面から登録します。Incoming Webhookだけを使う場合は、管理画面のWebhook欄から設定します。
 
 ## 撮影と判定
 
@@ -124,7 +144,7 @@ macOSのLaunchAgentを使う場合は、変数を指定したターミナルか�
 鮮明度は造形エリアの輝度画像に対するラプラシアン分散です。初期しきい値 `75` は仮の値です。履歴の `sharpness` と保存された写真を見比べてください。造形物にブレがあるのに背景の輪郭が強く出る場合は、先に造形物を囲むように測定範囲を絞ります。位置は画像の左上を原点とする0〜1の比率で、順に左・上・右・下です。送信する写真は全体像です。
 
 ```sh
-uv run monitor.py --roi 0.30 0.35 0.70 0.80 --min-sharpness 100
+uv run --locked -m a1_mini_monitor --roi 0.30 0.35 0.70 0.80 --min-sharpness 100
 ```
 
 保存先は `--output` で変更できます。LANアクセスコードを環境変数から渡す場合は `BAMBU_ACCESS_CODE` を使えます。TLSの検証にはBambu Studioに同梱された `printer.cer` と本体シリアル番号を使います。Bambu Studioを別の場所にインストールしている場合は、証明書ファイルのパスを `BAMBU_CA` に指定します。
@@ -147,19 +167,40 @@ Botでは造形ジョブごとに、最初に有効な通知を `設定したチ
 
 管理用HTTPサーバーと閲覧用プロキシはループバックで待ち受けます。閲覧用プロキシはTailscale Serveの認証済みユーザー情報を信頼します。Serve経由で公開し、Tailnetのアクセス制御で閲覧者を指定してください。閲覧者にはライブ映像と印刷状況が表示されるため、アクセス権は必要なユーザーに絞ります。
 
-Macの監視サービスを起動し、Tailscaleへ接続した状態で `python3 install_tailnet_viewer.py` を実行すると、Tailnet専用のHTTPS閲覧URLを表示します。同じTailnet上でこのMacのTCP 8443へのアクセスが許可された端末から開けます。閲覧画面にはライブ映像、最新の判定、進捗、次回確認時刻を表示します。このMacと同じTailscaleアカウントで接続すると、左上のメニューから「設定」を開けます。監視の開始・停止、プリンターの接続情報、AI判定とSlackの設定はMacの管理画面と共通です。ほかのアカウントからは閲覧専用です。
+Macの監視サービスを起動し、Tailscaleへ接続した状態で `python3 -m scripts.install_tailnet_viewer` を実行すると、Tailnet専用のHTTPS閲覧URLを表示します。レイアウト変更前の環境を更新する場合は、先に `python3 -m scripts.install_service` を再実行してください。同じTailnet上でこのMacのTCP 8443へのアクセスが許可された端末から開けます。閲覧画面にはライブ映像、最新の判定、進捗、次回確認時刻を表示します。このMacと同じTailscaleアカウントで接続すると、左上のメニューから「設定」を開けます。監視の開始・停止、プリンターの接続情報、AI判定とSlackの設定はMacの管理画面と共通です。ほかのアカウントからは閲覧専用です。
 
 閲覧用LaunchAgentがログイン時に起動し、Tailscale ServeがHTTPS 8443からローカルの18765へ転送します。閲覧公開を解除するには `tailscale serve --https=8443 off` を実行します。
 
+Linux・WSLでは、監視サービスと同じ仮想環境を使う閲覧用ユニットを生成できます。HTTPSのホスト名とポートを `--authority` に、所有者のTailscaleログイン名を記した既存のファイルを `--owner-file` に指定します。監視側が既定以外のポートを使用する場合は、同じ `--monitor-port` を `viewer` の前に指定してください。ユニット生成後に、認証付きのTailscale Serveから `http://127.0.0.1:18765` に転送します。
+
+```sh
+python3 -m scripts.systemd_unit viewer \
+  --authority '<magicdns-hostname>:8443' \
+  --owner-file '/path/outside/repo/tailnet-owner.txt' \
+  > ~/.config/systemd/user/a1-monitor-viewer.service
+systemctl --user daemon-reload
+systemctl --user enable --now a1-monitor-viewer.service
+```
+
 MacとTailnetの監視画面には、MQTTの状態通知に基づく現在層／全層数と完了予定を表示します。完了予定は残り時間の報告を受信した時刻に残り分数を足した概算です。一時停止中と残り時間が未取得の場合は「—」になります。
 
+## リポジトリ構成
+
+```text
+a1_mini_monitor/  Pythonパッケージと実行エントリポイント
+├── web/          Web画面のHTMLとJavaScript
+└── schemas/      AI判定用のJSON Schema
+scripts/          LaunchAgentの導入とsystemdユニットの生成
+tests/            unittestによるテスト
+pyproject.toml    パッケージと依存関係の設定
+uv.lock           依存関係のロック
+```
 
 ## テスト
 
 ```sh
-uv venv .venv
-uv pip install --python .venv/bin/python -r monitor.py
-.venv/bin/python -m unittest discover -v
+uv sync --locked
+uv run --locked -m unittest discover -v
 ```
 
 テストには模擬のプリンター応答と一時ファイルを使用します。実機や外部のAI・通知サービスへのアクセスは不要です。
