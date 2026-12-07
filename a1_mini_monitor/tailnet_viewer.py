@@ -14,7 +14,7 @@ from .resources import WEB_DIR
 VIEWER_PORT = 18765
 MONITOR_PORT = int(os.environ.get("A1_MONITOR_PORT", "8765"))
 ADMIN_POSTS = {"/reference", "/reference/clear", "/start", "/stop", "/discover", "/ai-detection",
-               "/slack-events", "/slack-bot", "/slack-bot/test", live_camera.SETTINGS_PATH}
+               "/ai-settings", "/slack-events", "/slack-delivery", "/slack-bot", "/slack-bot/test", live_camera.SETTINGS_PATH}
 
 
 class Viewer(BaseHTTPRequestHandler):
