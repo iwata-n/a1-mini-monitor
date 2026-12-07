@@ -128,9 +128,38 @@ class MonitorSession:
         with self.lock:
             return self.prefs, self.webhook
 
+    def update_ai_settings(self, data):
+        fields = ("minutes", "model", "blurry", "anomaly", "ai_provider", "api_model")
+        with self.lock:
+            if self.phase != "stopped":
+                raise RuntimeError("画像判定の設定を変更するには、監視を停止してください。")
+            prefs = Preferences.parse({**asdict(self.prefs), **{key: data[key] for key in fields if key in data}})
+            if prefs.ai_provider == "openai" and (prefs.ai_enabled or data.get("api_key")):
+                api_key(data.get("api_key", ""))
+            self.save_settings(self.host, self.serial, prefs, self.enabled)
+            self.prefs = prefs
+
+    def update_slack_delivery(self, data):
+        fields = ("slack_transport", "cool_bed_c")
+        with self.lock:
+            if self.phase != "stopped":
+                raise RuntimeError("Slackの投稿方法や通知温度を変更するには、監視を停止してください。")
+            prefs = Preferences.parse({**asdict(self.prefs), **{key: data[key] for key in fields if key in data}})
+            entered = data.get("webhook", "")
+            webhook = None
+            if prefs.slack_transport == "webhook":
+                serial = data.get("serial") or self.serial
+                if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,64}", serial):
+                    raise ValueError("プリンター接続のシリアル番号を半角英数字で入力してください。")
+                saved_url = slack_url(serial, entered)
+                if serial.upper() == self.serial.upper():
+                    webhook = saved_url
+            self.save_settings(self.host, self.serial, prefs, self.enabled)
+            self.prefs, self.webhook = prefs, webhook
+
     def update_notifications(self, selected):
         with self.lock:
-            if not self.settings_path.exists():
+            if not self.settings_path.exists() or not (self.host and self.serial):
                 raise ValueError("監視画面で先にプリンター設定を保存してください。")
             prefs = Preferences.parse({**asdict(self.prefs), "notifications": selected})
             webhook = self.webhook
@@ -534,6 +563,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/slack-events":
                 selected = data.get("notifications") if isinstance(data, dict) else None
                 return self.reply(200, {"notifications": self.server.session.update_notifications(selected)})
+            if self.path in ("/ai-settings", "/slack-delivery"):
+                if not isinstance(data, dict):
+                    raise ValueError("設定を確認してください。")
+                if self.path == "/ai-settings":
+                    self.server.session.update_ai_settings(data)
+                else:
+                    self.server.session.update_slack_delivery(data)
+                return self.reply(200, {})
             if self.path == "/ai-detection":
                 enabled = data.get("ai_enabled") if isinstance(data, dict) else None
                 self.server.session.update_ai_detection(enabled)

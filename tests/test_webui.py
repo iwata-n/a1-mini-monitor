@@ -191,6 +191,62 @@ class SettingsTests(unittest.TestCase):
             restored.start(dict(host="192.0.2.1", serial="DEMO", code=""), automatic=True)
             self.assertEqual(restored.snapshot()["phase"], "stopped")
 
+    def test_independent_settings_are_reused_by_connection_only_start(self):
+        args = SimpleNamespace(output=Path(self.enterContext(tempfile.TemporaryDirectory())))
+        resolve_api_key = self.enterContext(patch("a1_mini_monitor.webui.api_key"))
+        resolve_webhook = self.enterContext(patch("a1_mini_monitor.webui.slack_url"))
+        ran = threading.Event()
+        check = Mock(side_effect=lambda *args, **kwargs: ran.set() or {"event": "idle"})
+        session = MonitorSession(args, check, Mock(), Mock(), 600)
+        session.update_ai_settings({"ai_provider": "openai", "api_model": "example-model",
+                                    "api_key": "sk-fixture00", "minutes": 15})
+        session.update_slack_delivery({"slack_transport": "webhook", "cool_bed_c": 38,
+                                       "webhook": "test-webhook", "serial": "DEMO"})
+        resolve_api_key.assert_called_once_with("sk-fixture00")
+        resolve_webhook.assert_called_once_with("DEMO", "test-webhook")
+        self.assertFalse(session.enabled)
+        with self.assertRaisesRegex(ValueError, "プリンター設定"):
+            session.update_notifications(["cool"])
+        for secret in ("sk-fixture00", "test-webhook"):
+            self.assertNotIn(secret, session.settings_path.read_text())
+            self.assertNotIn(secret, json.dumps(session.snapshot()))
+
+        restored = MonitorSession(args, check, Mock(), Mock(), 600)
+        fields = dict(host="192.0.2.1", serial="DEMO", code="test")
+        restored.start(fields)
+        self.addCleanup(restored.stop, remember=False)
+        self.assertTrue(ran.wait(2))
+        self.assertEqual(restored.prefs, session.prefs)
+        resolve_api_key.assert_called_with("")
+        restored.update_notifications(["cool"])
+        resolve_webhook.assert_called_with("DEMO", "")
+        for update in (restored.update_ai_settings, restored.update_slack_delivery):
+            with self.assertRaisesRegex(RuntimeError, "監視を停止"):
+                update({})
+        self.assertEqual(restored.prefs.notifications, ("cool",))
+        self.assertEqual(restored.prefs.api_model, "example-model")
+        self.assertEqual(restored.prefs.cool_bed_c, 38)
+
+    def test_connection_only_start_skips_openai_key_when_ai_is_disabled(self):
+        args = SimpleNamespace(output=Path(self.enterContext(tempfile.TemporaryDirectory())))
+        (args.output / "printer.json").write_text(json.dumps({
+            "host": "192.0.2.1", "serial": "DEMO", "enabled": False,
+            "preferences": {"ai_provider": "openai", "ai_enabled": False},
+        }))
+        resolve_api_key = self.enterContext(patch("a1_mini_monitor.webui.api_key"))
+        check, login = Mock(), Mock()
+        session = MonitorSession(args, check, Mock(), login, 600)
+        session.start(dict(host="192.0.2.1", serial="DEMO", code="test"))
+        self.addCleanup(session.stop, remember=False)
+        deadline = time.monotonic() + 2
+        while session.snapshot()["phase"] == "checking" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(session.snapshot()["phase"], "waiting")
+        self.assertFalse(session.prefs.ai_enabled)
+        resolve_api_key.assert_not_called()
+        check.assert_not_called()
+        login.assert_not_called()
+
     def test_notifications_migrate_and_save_without_changing_monitor_state(self):
         with tempfile.TemporaryDirectory() as folder:
             args = SimpleNamespace(output=Path(folder))
