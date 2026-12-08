@@ -2,7 +2,12 @@
 <div class="camera-head"><h1>ライブカメラ</h1><button type="button" id="stop" hidden>監視を停止</button><a class="start-link" id="configure" href="/settings" hidden>監視を開始</a></div>
 <p id="message" role="alert" hidden></p>
 <div class="camera-views">
-<div class="preview" id="preview"><h2>A1 mini（内蔵）</h2><img id="cameraImage" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
+<div class="preview" id="preview">
+<div class="builtin-camera-heading"><h2>A1 mini（内蔵）</h2>
+<select id="builtinCamera" aria-label="内蔵カメラ" aria-describedby="cameraStatus" hidden>
+<option value="legacy" disabled>印刷中のみ</option><option value="on">ON</option><option value="off">OFF</option>
+</select></div>
+<img id="cameraImage" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
 <!--android-camera-->
 </div>
 <div class="instrument-jump"><a href="#printerData">本体データへ ↓</a></div>
@@ -24,12 +29,16 @@
 <style>
 #aiDetection{width:auto;min-height:40px;margin:0;padding:5px 10px;font-size:14px;border:1px solid var(--teal)}
 #aiDetection[aria-checked=false]{background:#f8faf9;color:var(--teal)}
+.builtin-camera-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;margin-bottom:6px}
+.builtin-camera-heading h2{margin:0}
+#builtinCamera{width:auto;min-height:40px;margin:0;padding:4px 8px;font-size:14px}
 </style>
 <script>
 const verdicts = {ok:'異常の兆候なし',suspect:'異常の疑い',unclear:'判定困難'};
-function renderPreview(preview, paused) {
+function renderPreview(preview, paused, enabled) {
   const panel = el('preview'), img = el('cameraImage'), status = el('cameraStatus');
   if (!preview) {
+    img.onerror = null;
     img.removeAttribute('src'); img.hidden = true;
     delete panel.dataset.key;
     panel.dataset.error = false;
@@ -57,7 +66,9 @@ function renderPreview(preview, paused) {
     };
     img.src = preview.url;
   } else {
-    status.textContent = preview.state === 'connecting' ? 'カメラに接続しています…' : '印刷開始を待っています。';
+    const messages = {off:'内蔵カメラはOFFです。AI判定と完了写真を休止しています。',
+      connecting:'カメラに接続しています…', offline:'プリンターの接続を待っています。'};
+    status.textContent = messages[preview.state] || (enabled ? 'カメラの映像を待っています。' : '印刷開始を待っています。');
   }
 }
 let referenceKey;
@@ -118,19 +129,24 @@ function render(s) {
   const active = s.phase !== 'stopped';
   const p = s.preferences;
   const toggle = el('aiDetection'), aiEnabled = p.ai_enabled !== false;
+  const camera = el('builtinCamera'), cameraOff = p.builtin_camera_enabled === false;
+  camera.hidden = !s.builtin_camera_configurable;
+  camera.disabled = busy || s.phase === 'stopping';
+  camera.value = cameraOff ? 'off' : p.builtin_camera_enabled === true ? 'on' : 'legacy';
   showPhase(s);
   el('configure').hidden = active;
   toggle.hidden = !active || typeof p.ai_enabled !== 'boolean';
   toggle.disabled = busy || s.phase === 'stopping';
   toggle.setAttribute('aria-checked', String(aiEnabled));
   el('aiDetectionState').textContent = aiEnabled ? 'ON' : 'OFF';
-  el('interval').textContent = aiEnabled ? p.minutes + '分間隔' : '';
-  el('nextRow').hidden = !aiEnabled || !s.next_check || !active;
+  el('interval').textContent = aiEnabled && !cameraOff ? p.minutes + '分間隔' : '';
+  el('nextRow').hidden = !aiEnabled || cameraOff || !s.next_check || !active;
   el('nextLabel').textContent = s.recheck_pending ? '異常の再確認' : '次回';
   if (s.next_check) el('nextCheck').textContent = new Date(s.next_check * 1000).toLocaleTimeString('ja-JP');
   el('stop').hidden = !active; el('stop').disabled = busy || s.phase === 'stopping';
   renderReference(s.reference_version, job, s.auto_reference);
-  renderPreview(s.preview, job.state === 'PAUSE');
+  renderPreview(cameraOff ? {state:'off'} : !active || document.hidden ? null : s.preview,
+                job.state === 'PAUSE', p.builtin_camera_enabled);
   el('eventStatus').hidden = !s.event_status; el('eventStatus').textContent = s.event_status || '';
   const r = s.last;
   const posted = el('postedMessage');
@@ -143,7 +159,8 @@ function render(s) {
     const events = {startup_wait:'造形開始の確認中',idle:r.printer_state === 'PAUSE' ? '印刷一時停止中' : '印刷待ち（'+r.printer_state+'）', job_changed:'次の印刷を検知しました。撮り直します。', cancelled:'監視を停止しました。', quality_skip:'鮮明な写真が得られず、判定を見送りました。', inspection:verdicts[r.verdict], printer_error:'プリンター接続エラー',analysis_error:'AI判定エラー',recheck_blocked:'本体の状態を確認中',recheck_ended:'自動再確認を終了'};
     text = (r.recheck && r.event !== 'recheck_ended' ? '再確認 · ' : '') + (events[r.event] || '確認待ち');
   } else if (active) text = aiEnabled ? 'プリンターの状態を確認しています。' : 'AI判定を休止中です。';
-  el('result').textContent = s.error || (r?.resume_confirmed === undefined ? text : r.action_status);
+  el('result').textContent = s.error || (cameraOff && aiEnabled ? '内蔵カメラがOFFのためAI判定を休止中です。' :
+    (r?.resume_confirmed === undefined ? text : r.action_status));
   const alert = Boolean(s.error || r?.error || r?.verdict === 'suspect' || r?.resume_confirmed === false);
   el('result').dataset.tone = alert ? 'alert' : r?.verdict === 'ok' ? 'ok' : 'neutral';
   const detail = el('inspectionDetail');
@@ -158,9 +175,21 @@ el('stop').onclick = () => action('/stop',{});
 el('aiDetection').onclick = () => action('/ai-detection', {
   ai_enabled: el('aiDetection').getAttribute('aria-checked') !== 'true'
 }, () => { el('aiDetection').hidden = true; });
+el('builtinCamera').onchange = () => {
+  const enabled = el('builtinCamera').value === 'on';
+  if (!enabled) renderPreview({state:'off'});
+  action('/builtin-camera', {builtin_camera_enabled:enabled}, () => {
+    el('builtinCamera').hidden = true;
+    renderPreview(null);
+  });
+};
+window.addEventListener('pagehide', () => renderPreview(null));
 poll(render, () => {
   el('aiDetection').hidden = true;
+  el('builtinCamera').hidden = true;
+  renderPreview(null);
+  el('cameraStatus').textContent = '監視サービスに再接続しています…';
   window.printPreview?.update(null);
   renderPrinterTelemetry({}, 'offline');
-});
+}, () => document.hidden ? '/status' : '/status?camera=1');
 </script>

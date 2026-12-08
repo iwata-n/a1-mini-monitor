@@ -8,13 +8,13 @@ from pathlib import Path
 import re
 import threading
 
-from . import android_camera
+from . import android_camera, live_camera
 from .resources import WEB_DIR
 
 VIEWER_PORT = 18765
 MONITOR_PORT = int(os.environ.get("A1_MONITOR_PORT", "8765"))
 ADMIN_POSTS = {"/reference", "/reference/clear", "/start", "/stop", "/discover", "/ai-detection",
-               "/slack-events", "/slack-bot", "/slack-bot/test"}
+               "/slack-events", "/slack-bot", "/slack-bot/test", live_camera.SETTINGS_PATH}
 
 
 class Viewer(BaseHTTPRequestHandler):
@@ -124,8 +124,11 @@ class Viewer(BaseHTTPRequestHandler):
             page = page.replace(b"<!--printer-telemetry-->", (WEB_DIR / "telemetry.html").read_bytes())
             page = page.replace(b"<!--android-camera-->", (WEB_DIR / "android-camera.html").read_bytes())
             return self.reply(200, page, "text/html; charset=utf-8")
-        if self.path != "/status" and not re.fullmatch(r"/camera/[a-f0-9]{32}", self.path):
+        status_path = self.path in ("/status", live_camera.VIEW_STATUS_PATH)
+        if not status_path and not re.fullmatch(r"/camera/[a-f0-9]{32}", self.path):
             return self.reply(404)
+        if self.path != "/status" and self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return self.reply(403)
         conn = http.client.HTTPConnection("127.0.0.1", MONITOR_PORT, timeout=45)
         started = False
         try:
@@ -133,7 +136,7 @@ class Viewer(BaseHTTPRequestHandler):
             response = conn.getresponse()
             if response.status != 200:
                 return self.reply(404 if response.status == 404 else 502)
-            if self.path == "/status":
+            if status_path:
                 s = json.loads(response.read())
                 if self.is_owner():
                     s.update(can_configure=True, minutes=s["preferences"]["minutes"])
@@ -150,6 +153,7 @@ class Viewer(BaseHTTPRequestHandler):
                                               if k in job}
                 view["minutes"] = s["preferences"]["minutes"]
                 view["ai_enabled"] = s["preferences"].get("ai_enabled", True)
+                view["builtin_camera_enabled"] = s["preferences"].get("builtin_camera_enabled")
                 view["last"] = {k: last[k] for k in ("time", "event", "printer_state", "progress", "verdict", "reason",
                                                       "recheck", "action_status", "resume_confirmed")
                                 if k in last}

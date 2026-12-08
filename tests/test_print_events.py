@@ -201,6 +201,33 @@ class PrintEventTests(unittest.TestCase):
         rows = (self.output / "events.jsonl").read_text().splitlines()
         self.assertEqual(json.loads(rows[-1])["error"], "uncertain")
 
+    def test_finish_notification_is_text_when_camera_is_off_or_capture_was_revoked(self):
+        for revision_at_start in (None, 0):
+            with self.subTest(revision=revision_at_start):
+                events = self.tracker()
+                events.state = {}
+                revision = revision_at_start
+                events.photo_revision = lambda: revision
+
+                def capture(cancelled):
+                    nonlocal revision
+                    revision = 1  # An OFF → ON race during capture.
+                    self.assertTrue(cancelled())
+                    return b"revoked"
+
+                self.capture.reset_mock(side_effect=True)
+                self.capture.side_effect = capture
+                self.send.reset_mock()
+                events.observe(self.running)
+                events.observe(self.finish)
+                events.observe(dict(self.finish, bed_temper=30))
+                self.assertEqual(self.capture.call_count, int(revision_at_start is not None))
+                finish, cool = self.send.call_args_list[-2:]
+                self.assertIn("印刷完了", finish.args[0])
+                self.assertIsNone(finish.args[1])
+                self.assertIn("ベッド冷却完了", cool.args[0])
+                self.assertEqual(list(self.output.glob("*.jpg")), [])
+
     def test_ai_message_includes_telemetry_and_handles_external_and_absent(self):
         self.assertIn("層 8／50 · 残り 11分 · AMS Lite スロット3", result_text({
             "verdict":"ok","reason":"確認済み","time":"now","progress":progress(self.running)}))

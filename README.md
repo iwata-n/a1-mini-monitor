@@ -52,6 +52,8 @@ systemctl --user enable --now a1-monitor.service
 
 監視画面の「A1 mini（内蔵）」と「Android（別視点）」に、それぞれの映像と接続状態が表示されます。スマートフォン幅では縦に並びます。Androidの映像は監視画面を開いている間に約2秒ごとに更新し、プリンターの待機中にも画角を確認できます。Androidの停止やWi-Fi切断から復帰すると、画面を開いたまま映像も復帰します。AI異常検知には引き続き内蔵カメラを使用します。
 
+所有者は「A1 mini（内蔵）」の横で内蔵カメラをON／OFFにできます。未設定時は従来どおりライブ映像を印刷中に表示します。ONにすると印刷終了・待機中にも、プリンター接続中に監視画面を表示している間はライブ映像を確認できます。OFF中は内蔵映像・画像によるAI判定・印刷完了写真を休止し、印刷完了は通知設定に従ってテキストで投稿します。Android映像、本体データ、フィラメントと冷却の通知は続きます。カメラの設定はAI異常検知の設定と別に保存されます。
+
 1. Android端末を、監視サービスが動くマシンから接続できる信頼済みのWi-Fiに接続します。Pixel 3aの場合は、Android 6.0以降に対応する [LensCast（F-Droid）](https://f-droid.org/packages/com.raulshma.lenscast/) を利用できます。Android側でインストールと権限承認を行い、レンズと向きを選んで配信を開始します。
 2. LensCastに表示されたHTTP接続先を、監視サービスが動くマシンから確認します。`http://<AndroidのIPv4アドレス>:8080/snapshot` を開いてJPEGが表示されることを確認してください。ポートを変更した場合はアプリに表示された番号を使います。[LensCast公式のJPEG取得手順](https://github.com/raulshma/lenscast/blob/v0.2.4/docs/nvr-integration.md#home-assistant-generic-camera)
 3. ローカルの管理画面かTailscale所有者の「設定」で「Androidカメラ」に同じURLを入力し、保存します。監視画面へ戻ると2視点を確認できます。解除するには入力欄を空にして保存します。接続先は監視データと同じディレクトリに保存されます。AndroidのIPが変わったら設定を更新してください。

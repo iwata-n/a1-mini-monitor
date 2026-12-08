@@ -38,6 +38,7 @@ class Preferences:
     ai_provider: str = "codex"
     api_model: str = "gpt-4.1-mini"
     ai_enabled: bool = True
+    builtin_camera_enabled: bool | None = None
 
     @classmethod
     def parse(cls, values):
@@ -72,6 +73,8 @@ class Preferences:
             raise ValueError("画像判定の方式を選んでください。")
         if type(p.ai_enabled) is not bool:
             raise ValueError("AI異常検知の設定を確認してください。")
+        if p.builtin_camera_enabled is not None and type(p.builtin_camera_enabled) is not bool:
+            raise ValueError("内蔵カメラの設定を確認してください。")
         if not isinstance(p.api_model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}", p.api_model):
             raise ValueError("OpenAI APIのモデル名を確認してください。")
         if p.blurry not in ("retry", "wait") or p.anomaly not in ("stop", "pause", "continue"):

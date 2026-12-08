@@ -31,7 +31,7 @@ class TailnetSettingsTests(unittest.TestCase):
         return req
 
     def test_owner_same_origin_actions(self):
-        for path in ("/slack-events", "/ai-detection"):
+        for path in ("/slack-events", "/ai-detection", "/builtin-camera"):
             r = self.request(path)
             r.do_POST()
             r.forward_setting.assert_called_once_with(path, b"{}")
@@ -55,10 +55,11 @@ class TailnetSettingsTests(unittest.TestCase):
             self.assertEqual(args[0], 200 if path == "/" else 403)
             if path == "/":
                 self.assertNotIn(b'href="/settings"', args[1])
+                self.assertNotIn(b'id="builtinCamera"', args[1])
                 self.assertIn(b'id="printerData"', args[1])
 
     def test_guest_gets_display_instruments_without_private_job_or_settings_fields(self):
-        r = self.request("/status")
+        r = self.request("/status?camera=1")
         del r.headers["Tailscale-User-Login"]
         response = Mock(status=200)
         progress = {"state": "RUNNING", "percent": 23, "telemetry": {"bed": 60},
@@ -66,15 +67,18 @@ class TailnetSettingsTests(unittest.TestCase):
         events = [{"time": 1796455701, "kind": "anomaly", "layer": 8, "total": 20}]
         response.read.return_value = json.dumps({"print_progress": progress,
                                                   "print_history": [{**events[0], "inspection": "private-photo"}],
-                                                  "preferences": {"minutes": 5, "ai_enabled": False, "host": "private-host"}}).encode()
+                                                  "preferences": {"minutes": 5, "ai_enabled": False,
+                                                                  "builtin_camera_enabled": True, "host": "private-host"}}).encode()
         with patch("a1_mini_monitor.tailnet_viewer.http.client.HTTPConnection") as connection:
             connection.return_value.getresponse.return_value = response
             r.do_GET()
+            connection.return_value.request.assert_called_once_with("GET", "/status?camera=1")
         body = r.reply.call_args.args[1]
         self.assertNotIn(b'private-', body)
         self.assertEqual(json.loads(body)["print_progress"], {"state": "RUNNING", "percent": 23, "telemetry": {"bed": 60}})
         self.assertEqual(json.loads(body)["print_history"], events)
         self.assertFalse(json.loads(body)["ai_enabled"])
+        self.assertTrue(json.loads(body)["builtin_camera_enabled"])
 
     def test_other_users_or_origins_cannot_write(self):
         for k,v in (("Host","other.example"), ("Origin","https://other.example"),

@@ -84,7 +84,8 @@ def message_link(ts, workspace, channel):
     return f"https://{workspace}/archives/{channel}/p" + ts.replace(".", "")
 
 
-def deliver_bot(message, photo=None, cancelled=lambda: False, *, thread_file=_STANDALONE):
+def deliver_bot(message, photo=None, cancelled=lambda: False, *, thread_file=_STANDALONE,
+                photo_cancelled=lambda: False):
     def check_active():
         if cancelled():
             raise RuntimeError("監視停止のためSlack投稿を見送りました。")
@@ -98,6 +99,7 @@ def deliver_bot(message, photo=None, cancelled=lambda: False, *, thread_file=_ST
     if not token:
         raise RuntimeError("Slack Bot設定画面でBotトークンを登録してください。")
     parent = None
+    posted_parent = False
     if thread_file is None:
         raise RuntimeError("印刷ジョブのSlackスレッドを特定できませんでした。")
     if thread_file is not _STANDALONE:
@@ -110,30 +112,39 @@ def deliver_bot(message, photo=None, cancelled=lambda: False, *, thread_file=_ST
             else:
                 check_active()
                 parent = post_message(token, message, channel)
+                posted_parent = True
                 tmp = thread_file.with_suffix(".tmp")
                 tmp.write_text(parent)
                 tmp.replace(thread_file)
-                if photo is None:
-                    return message_link(parent, workspace, channel)
-                # File completion does not reliably return a message ts. Attach the
-                # first JPEG to the accepted text parent without repeating its caption.
-                message = "造形写真"
-    if photo is None:
+
+    def text_only():
+        if posted_parent:
+            return message_link(parent, workspace, channel)
         check_active()
         return message_link(post_message(token, message, channel, parent), workspace, channel)
+
+    if photo is None or photo_cancelled():
+        return text_only()
     jpeg = photo.read_bytes()
     if not (jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
         raise RuntimeError("添付写真をJPEGとして確認できませんでした。")
     check_active()
+    if photo_cancelled():
+        return text_only()
     ticket, _ = api(token, "files.getUploadURLExternal", {"filename": photo.name, "length": len(jpeg),
                                                          "alt_txt": "A1 miniの造形写真"})
     file_id = ticket.get("file_id")
     if not re.fullmatch(r"F[A-Z0-9]+", str(file_id)) or not isinstance(ticket.get("upload_url"), str):
         raise RuntimeError("Slackのファイル転送先を確認できませんでした。")
     check_active()
+    if photo_cancelled():
+        return text_only()
     upload_bytes(ticket["upload_url"], jpeg)
     check_active()
-    fields = {"channel_id": channel, "initial_comment": message,
+    if photo_cancelled():
+        return text_only()
+    # Attach the first JPEG to the accepted text parent without repeating its caption.
+    fields = {"channel_id": channel, "initial_comment": "造形写真" if posted_parent else message,
               "files": json.dumps([{"id": file_id, "title": photo.name}])}
     if parent:
         fields["thread_ts"] = parent
