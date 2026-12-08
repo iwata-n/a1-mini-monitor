@@ -48,6 +48,16 @@ systemctl --user enable --now a1-monitor.service
 
 稼働中のサービスに更新を反映するには、印刷状況を確認したうえで `systemctl --user restart a1-monitor.service` を実行します。
 
+### Androidを別視点のカメラにする
+
+監視画面の「A1 mini（内蔵）」と「Android（別視点）」に、それぞれの映像と接続状態が表示されます。スマートフォン幅では縦に並びます。Androidの映像は監視画面を開いている間に約2秒ごとに更新し、プリンターの待機中にも画角を確認できます。Androidの停止やWi-Fi切断から復帰すると、画面を開いたまま映像も復帰します。AI異常検知には引き続き内蔵カメラを使用します。
+
+1. Android端末を、監視サービスが動くマシンから接続できる信頼済みのWi-Fiに接続します。Pixel 3aの場合は、Android 6.0以降に対応する [LensCast（F-Droid）](https://f-droid.org/packages/com.raulshma.lenscast/) を利用できます。Android側でインストールと権限承認を行い、レンズと向きを選んで配信を開始します。
+2. LensCastに表示されたHTTP接続先を、監視サービスが動くマシンから確認します。`http://<AndroidのIPv4アドレス>:8080/snapshot` を開いてJPEGが表示されることを確認してください。ポートを変更した場合はアプリに表示された番号を使います。[LensCast公式のJPEG取得手順](https://github.com/raulshma/lenscast/blob/v0.2.4/docs/nvr-integration.md#home-assistant-generic-camera)
+3. ローカルの管理画面かTailscale所有者の「設定」で「Androidカメラ」に同じURLを入力し、保存します。監視画面へ戻ると2視点を確認できます。解除するには入力欄を空にして保存します。接続先は監視データと同じディレクトリに保存されます。AndroidのIPが変わったら設定を更新してください。
+
+対応する接続先は、プライベートIPv4アドレスと1024〜65535のポートを指定したHTTPの `/snapshot` です。カメラへの接続は認証なしのHTTPを使うため、LensCastのWeb認証とHTTPSを無効にした状態で、カメラのHTTPポートへのアクセスを信頼済みのLAN内に限定してください。ポート転送で公開せず、遠隔での閲覧は監視サービスのTailscale Serveを使います。Tailnetの閲覧者にも両方の画角が見えます。JPEGは4 MiB以下、長辺2560画素以下、総画素数が2560×1440以下に収めてください。大きい場合はLensCastの配信解像度を下げます。
+
 ### 監視画面で印刷と本体の状態を見る
 
 Macではカメラの横、スマートフォンではすぐ下の「印刷状況」に、本体の状態、進捗率、現在層／全層数、完了予定、残り時間を表示します。進捗率には本体が報告する `mc_percent` を使います。層ごとの印刷時間は異なるため、層数の比率とは差が出ます。「造形チェック」には直近の確認結果と時刻を表示し、異常の疑い・エラーがあれば理由も開いて表示します。

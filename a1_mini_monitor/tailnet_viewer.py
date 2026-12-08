@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import threading
 
+from . import android_camera
 from .resources import WEB_DIR
 
 VIEWER_PORT = 18765
@@ -18,6 +19,7 @@ ADMIN_POSTS = {"/reference", "/reference/clear", "/start", "/stop", "/discover",
 
 class Viewer(BaseHTTPRequestHandler):
     preview_slots = threading.BoundedSemaphore(2)
+    android_slots = threading.BoundedSemaphore(8)
 
     def reply(self, status, body=b"", mime="text/plain; charset=utf-8"):
         self.send_response(status)
@@ -65,7 +67,7 @@ class Viewer(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.valid_host() or not self.is_owner() or self.headers.get_all("Origin") != [self.server.origin]:
             return self.problem(403, "このMacと同じTailscaleアカウントの設定画面から操作してください。")
-        if self.path not in ADMIN_POSTS:
+        if self.path not in ADMIN_POSTS and self.path != android_camera.SETTINGS_PATH:
             return self.reply(404)
         upload = self.path == "/reference"
         if self.headers.get_content_type() != ("application/octet-stream" if upload else "application/json"):
@@ -81,6 +83,16 @@ class Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid_host():
             return self.reply(403)
+        if self.path == android_camera.SETTINGS_PATH:
+            if not self.is_owner():
+                return self.reply(403)
+            return self.forward_setting(self.path)
+        if self.path == android_camera.SCRIPT_PATH:
+            return self.forward_setting(self.path)
+        if self.path == android_camera.FRAME_PATH:
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return self.reply(403)
+            return self.forward_android_frame()
         if self.path in ("/reference/preview", "/print-preview.js"):
             if not self.is_owner() or self.headers.get("Sec-Fetch-Site") == "cross-site":
                 return self.reply(403)
@@ -109,8 +121,9 @@ class Viewer(BaseHTTPRequestHandler):
             if self.is_owner():
                 return self.forward_setting("/")
             page = (WEB_DIR / "tailnet-viewer.html").read_bytes()
-            return self.reply(200, page.replace(b"<!--printer-telemetry-->", (WEB_DIR / "telemetry.html").read_bytes()),
-                              "text/html; charset=utf-8")
+            page = page.replace(b"<!--printer-telemetry-->", (WEB_DIR / "telemetry.html").read_bytes())
+            page = page.replace(b"<!--android-camera-->", (WEB_DIR / "android-camera.html").read_bytes())
+            return self.reply(200, page, "text/html; charset=utf-8")
         if self.path != "/status" and not re.fullmatch(r"/camera/[a-f0-9]{32}", self.path):
             return self.reply(404)
         conn = http.client.HTTPConnection("127.0.0.1", MONITOR_PORT, timeout=45)
@@ -157,6 +170,34 @@ class Viewer(BaseHTTPRequestHandler):
                 self.reply(503)
         finally:
             conn.close()
+
+    def forward_android_frame(self):
+        if not self.android_slots.acquire(blocking=False):
+            return self.reply(503)
+        conn = http.client.HTTPConnection("127.0.0.1", MONITOR_PORT, timeout=5)
+        try:
+            conn.request("GET", android_camera.FRAME_PATH)
+            with conn.getresponse() as response:
+                status = response.status
+                if status == 200 and response.headers.get_content_type() == "image/jpeg":
+                    frame = response.read(android_camera.MAX_JPEG + 1)
+                    if 0 < len(frame) <= android_camera.MAX_JPEG:
+                        status, body = 200, frame
+                    else:
+                        status, body = 503, b""
+                else:
+                    status, body = (status if status in (202, 404, 503) else 503), b""
+        except (OSError, http.client.HTTPException):
+            status, body = 503, b""
+        finally:
+            conn.close()
+        try:
+            self.connection.settimeout(5)
+            self.reply(status, body, "image/jpeg" if status == 200 else "text/plain; charset=utf-8")
+        except OSError:
+            pass
+        finally:
+            self.android_slots.release()
 
     def log_message(self, *args):
         pass

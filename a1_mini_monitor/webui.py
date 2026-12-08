@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import anomalies, model_reference
+from . import android_camera
 from .slack_bot import deliver_bot, save_token
 from .live_camera import LiveCamera
 from .discovery import discover
@@ -47,6 +48,7 @@ class MonitorSession:
         self.print_progress = None
         self.auto_reference = None
         self.settings_path = args.output / "printer.json"
+        self.android_camera = android_camera.AndroidCamera(args.output)
         self.host = os.getenv("BAMBU_IP", "")
         self.serial = os.getenv("BAMBU_SERIAL", "")
         self.enabled = False
@@ -334,6 +336,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.path == android_camera.FRAME_PATH:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(data)
 
@@ -363,9 +367,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local_host():
             return self.reply(403, {})
-        if self.path == model_reference.PREVIEW_SCRIPT:
-            script = (WEB_DIR / "print-preview.js").read_bytes()
+        if self.path in (model_reference.PREVIEW_SCRIPT, android_camera.SCRIPT_PATH):
+            script = (WEB_DIR / self.path.lstrip("/")).read_bytes()
             return self.reply(200, script, "text/javascript; charset=utf-8")
+        if self.path == android_camera.SETTINGS_PATH:
+            return self.reply(200, self.server.session.android_camera.settings())
+        if self.path == android_camera.FRAME_PATH:
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return self.reply(403, {})
+            status, frame = self.server.session.android_camera.get_frame()
+            self.connection.settimeout(5)
+            try:
+                return self.reply(status, frame or b"", "image/jpeg" if frame else "text/plain")
+            except OSError:
+                return
         if self.path == model_reference.PREVIEW_URL:
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 return self.reply(403, {})
@@ -394,6 +409,10 @@ class Handler(BaseHTTPRequestHandler):
             if page == "monitor.html":
                 fragment = fragment.replace("<!--printer-telemetry-->", (WEB_DIR / "telemetry.html").read_text(encoding="utf-8"))
                 fragment = fragment.replace("<!--print-preview-->", (WEB_DIR / "print-preview.html").read_text(encoding="utf-8"))
+                fragment = fragment.replace("<!--android-camera-->", (WEB_DIR / "android-camera.html").read_text(encoding="utf-8"))
+            else:
+                camera_settings = (WEB_DIR / "android-camera-settings.html").read_text(encoding="utf-8")
+                fragment = fragment.replace("</main>", camera_settings + "</main>", 1)
             title = "造形監視" if self.path == "/" else "設定"
             return self.reply_page(title, fragment)
         if self.path == "/status":
@@ -527,6 +546,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 2048:
                 return self.reply(400, {"error": "入力内容を確認してください。"})
             data = json.loads(self.rfile.read(length))
+            if self.path == android_camera.SETTINGS_PATH:
+                url = data.get("url") if isinstance(data, dict) else None
+                return self.reply(200, self.server.session.android_camera.configure(url))
             if self.path == "/reference/clear":
                 with self.server.reference_lock:
                     (self.server.session.args.output / model_reference.DB).unlink(missing_ok=True)
@@ -583,6 +605,7 @@ def serve(args, run_check, make_tls, check_login, interval, watch=None, camera=N
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"造形監視  {url}", flush=True)
         shutdown = threading.Event()
+        threading.Thread(target=session.android_camera.run, daemon=True).start()
         if args.service:
             threading.Thread(target=session.maintain, args=(shutdown,), daemon=True).start()
         if not args.service and not args.no_browser:
@@ -591,4 +614,5 @@ def serve(args, run_check, make_tls, check_login, interval, watch=None, camera=N
             server.serve_forever()
         finally:
             shutdown.set()
+            session.android_camera.close()
             session.stop(remember=False)

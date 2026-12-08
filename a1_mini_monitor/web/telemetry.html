@@ -9,6 +9,12 @@ main.monitor-dashboard{max-width:1160px;margin:0 auto;padding:clamp(12px,2vw,24p
 .monitor-dashboard .camera-head{display:flex;align-items:center;justify-content:space-between;min-height:36px;margin:0 0 9px;gap:8px}
 .camera-card .preview{margin:0}.monitor-dashboard #stop{background:#fff;border:1px solid #aebfb5;color:#345246}.monitor-dashboard #stop:hover{background:#edf5f0}
 .camera-card img:not([hidden]){display:block;width:100%;height:auto;border-radius:5px}
+.camera-views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.camera-views:has(#androidCameraTile[data-configured=false]){grid-template-columns:minmax(0,1fr)}
+.camera-views .preview{padding:8px;background:#f4f7f5;border-radius:5px;overflow-wrap:anywhere}
+.camera-views .preview h2{font-size:.95rem;margin:0 0 6px}
+.camera-views .preview p{font-size:.85rem;margin:5px 0 0;color:#52665d}
+@media(max-width:560px){.camera-views{grid-template-columns:minmax(0,1fr)}}
 .camera-card #modelPanel{padding-top:10px;margin-top:7px;border-top:1px solid #dce5e0}
 .camera-card #modelPanel summary{font-size:.89rem;font-weight:650;cursor:pointer}.camera-card #modelState{font-size:.81rem;font-weight:500;color:#52665d;margin-left:4px}.camera-card #modelPanel p{margin:3px 0;font-size:.84rem;color:#52665d;overflow-wrap:anywhere}
 .camera-card #modelDiagram{max-width:360px}
