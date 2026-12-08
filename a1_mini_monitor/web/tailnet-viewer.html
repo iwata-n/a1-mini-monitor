@@ -9,7 +9,7 @@ img{width:100%;height:auto;border-radius:.3rem}p{margin:.4rem 0}small{color:#4e6
 </style><header class="guest-header"><strong>A1 mini</strong><span id="phase" role="status">接続中</span></header>
 <main class="monitor-dashboard"><section class="camera-card"><div class="camera-head"><h1>ライブカメラ</h1></div>
 <div class="camera-views">
-<div class="preview"><h2>A1 mini（内蔵）</h2><img id="camera" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
+<div class="preview"><h2>A1 mini（内蔵） <small id="builtinCameraMode"></small></h2><img id="camera" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
 <!--android-camera-->
 </div>
 <div class="instrument-jump"><a href="#printerData">本体データへ ↓</a></div></section>
@@ -25,21 +25,28 @@ const events = {startup_wait:'造形開始の確認中',idle:'印刷待ち',qual
 const verdicts = {ok:'異常の兆候なし',suspect:'異常の疑い',unclear:'判定困難'};
 const clock = date => new Date(date).toLocaleTimeString('ja-JP');
 img.onerror = () => {img.removeAttribute('src');img.hidden=true;el('cameraStatus').textContent='映像に再接続しています…';};
+function clearCamera() {img.hidden=true;img.removeAttribute('src');}
+window.addEventListener('pagehide', clearCamera);
 async function refresh(){
   try {
-    const response = await fetch('/status',{cache:'no-store'});
+    const response = await fetch(document.hidden ? '/status' : '/status?camera=1',{cache:'no-store'});
     if (!response.ok) throw Error();
     const s = await response.json(), p=s.preview, r=s.last || {};
     const job = s.print_progress || {};
     renderPrinterTelemetry(job, s.phase, s.print_history, s.history_id);
     el('phase').textContent=phases[s.phase] || s.phase;
-    if (p?.state==='ready') {
+    const off = s.builtin_camera_enabled === false;
+    el('builtinCameraMode').textContent = off ? 'OFF' : s.builtin_camera_enabled === true ? 'ON' : '印刷中のみ';
+    if (p?.state==='ready' && !off && !document.hidden) {
       if (img.getAttribute('src')!==p.url) img.src=p.url;
       img.hidden=false;
       el('cameraStatus').textContent=(job.state==='PAUSE'?'印刷一時停止中 · ':'')+'最終受信 '+clock(p.time);
     } else {
-      img.hidden=true;img.removeAttribute('src');
-      el('cameraStatus').textContent=p?.state==='error'?'カメラに再接続しています…':p?.state==='connecting'?'カメラに接続しています…':s.phase==='stopped'?'監視停止中です。':'印刷開始を待っています。';
+      clearCamera();
+      const messages = {error:'カメラに再接続しています…', connecting:'カメラに接続しています…',
+        offline:'プリンターの接続を待っています。'};
+      el('cameraStatus').textContent=off ? 'AI判定と完了写真を休止しています。' :
+        s.phase==='stopped' ? '監視停止中です。' : messages[p?.state] || '印刷開始を待っています。';
     }
     const result=r.event==='idle' && r.printer_state==='PAUSE' ? '印刷一時停止中' : verdicts[r.verdict] || events[r.event] || '確認待ち';
     el('verdict').textContent=r.resume_confirmed === undefined
@@ -51,9 +58,12 @@ async function refresh(){
     const detail=el('inspectionDetail'), key=(r.time||'')+String(alert);
     detail.hidden=!r.progress&&!r.reason&&!r.action_status;
     if(detail.dataset.key!==key){detail.open=alert;detail.dataset.key=key;}
-    const aiStatus = s.ai_enabled === false ? 'AI異常検知 OFF' : '監視間隔 '+s.minutes+'分';
+    const aiStatus = s.ai_enabled === false ? 'AI異常検知 OFF' : off ? 'AI判定休止中' : '監視間隔 '+s.minutes+'分';
     el('timing').textContent=[r.time && '最終確認 '+clock(r.time),s.next_check && (s.recheck_pending ? '異常の再確認 ' : '次回確認 ')+clock(s.next_check * 1000),aiStatus].filter(Boolean).join(' · ');
-  } catch {el('phase').textContent='監視サービスに再接続中';renderPrinterTelemetry({},'offline');}
+  } catch {
+    clearCamera();el('builtinCameraMode').textContent='';el('cameraStatus').textContent='監視サービスに再接続しています…';
+    el('phase').textContent='監視サービスに再接続中';renderPrinterTelemetry({},'offline');
+  }
   finally {setTimeout(refresh,2000);}
 }
 refresh();

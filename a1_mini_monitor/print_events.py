@@ -226,12 +226,13 @@ class PrintProgress:
 
 
 class PrintEvents:
-    def __init__(self, output, serial, prefs, webhook, capture, cancelled, status):
+    def __init__(self, output, serial, prefs, webhook, capture, cancelled, status, *, photo_revision=lambda: 0):
         self.output = output
         self.path = output / ("events-" + serial.upper() + ".json")
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.prefs, self.webhook = prefs, webhook
         self.capture, self.cancelled, self.status = capture, cancelled, status
+        self.photo_revision = photo_revision
         self.retry_after = 0
         self.thread_file = None
 
@@ -240,19 +241,22 @@ class PrintEvents:
         tmp.write_text(json.dumps(self.state, ensure_ascii=False))
         os.replace(tmp, self.path)
 
-    def notify(self, title, stamp, body, photo=None):
+    def notify(self, title, stamp, body, photo=None, photo_cancelled=lambda: False):
+        if photo is not None and photo_cancelled():
+            photo = None
         message = f"A1 mini · {title}\n{stamp}\n{body}"
         entry = {"event": title, "time": stamp, "body": body}
         try:
             if self.prefs.slack_transport == "bot":
-                entry["permalink"] = deliver_bot(message, photo, self.cancelled, thread_file=self.thread_file)
+                entry["permalink"] = deliver_bot(message, photo, self.cancelled, thread_file=self.thread_file,
+                                                  photo_cancelled=photo_cancelled)
             else:
                 post_text(self.webhook, message)
             self.status(title + "をSlackに投稿しました。")
         except (OSError, http.client.HTTPException, RuntimeError, ValueError) as err:
             entry["error"] = str(err)
             self.status(title + "のSlack投稿を確認できませんでした。" + str(err))
-        if photo:
+        if photo is not None and not photo_cancelled():
             entry["photo"] = photo.name
         with (self.output / "events.jsonl").open("a") as log:
             print(json.dumps(entry, ensure_ascii=False), file=log)
@@ -306,24 +310,8 @@ class PrintEvents:
         if not s.get("finish_attempted") and "finish" not in self.prefs.notifications:
             s["finish_attempted"] = True
             self.save()
-        if not s.get("finish_attempted") and time.monotonic() >= self.retry_after:
-            photo = self.output / s["photo"]
-            try:
-                if not photo.exists():
-                    blob = self.capture()
-                    temp = photo.with_suffix(".tmp")
-                    temp.write_bytes(blob)
-                    os.replace(temp, photo)
-            except (OSError, RuntimeError, EOFError, ValueError) as err:
-                self.retry_after = time.monotonic() + 15
-                self.status("完了写真を再取得します。" + str(err))
-            else:
-                if self.cancelled():
-                    return
-                # Mark before contacting Slack; an ambiguous response must not duplicate the post.
-                s["finish_attempted"] = True
-                self.save()
-                self.notify("印刷完了", s["finish_time"], s["details"], photo)
+        if not s.get("finish_attempted"):
+            self.notify_finish(s)
         bed = temperature(report.get("bed_temper"))
         target = report.get("bed_target_temper")
         if (not s.get("cool_attempted") and bed is not None and bed <= self.prefs.cool_bed_c
@@ -333,3 +321,34 @@ class PrintEvents:
             self.save()
             if "cool" in self.prefs.notifications:
                 self.notify("ベッド冷却完了", stamp, f"ベッド実測 {bed:.1f}°C（通知設定 {self.prefs.cool_bed_c}°C）\n" + s["details"])
+
+    def notify_finish(self, state):
+        revision = self.photo_revision()
+
+        def photo_cancelled():
+            return self.photo_revision() != revision
+
+        photo = None
+        if revision is not None and self.prefs.slack_transport == "bot":
+            if time.monotonic() < self.retry_after:
+                return
+            path = self.output / state["photo"]
+            try:
+                if not path.exists():
+                    blob = self.capture(photo_cancelled)
+                    if not photo_cancelled() and not self.cancelled():
+                        temp = path.with_suffix(".tmp")
+                        temp.write_bytes(blob)
+                        os.replace(temp, path)
+                photo = path
+            except (OSError, RuntimeError, EOFError, ValueError) as err:
+                if not photo_cancelled():
+                    self.retry_after = time.monotonic() + 15
+                    self.status("完了写真を再取得します。" + str(err))
+                    return
+        if self.cancelled():
+            return
+        # Mark before contacting Slack; an ambiguous response must not duplicate the post.
+        state["finish_attempted"] = True
+        self.save()
+        self.notify("印刷完了", state["finish_time"], state["details"], photo, photo_cancelled)

@@ -183,17 +183,13 @@ def watch_events(host, serial, code, tls, output, prefs, webhook, stop, status, 
     if history is None:
         history = TelemetryHistory(output, serial)
 
-    def completion_photo():
-        # Let the live reader release the printer socket before taking the finish photo.
-        if not live.camera_access.acquire(timeout=10):
-            raise TimeoutError("ライブカメラの切断を待っています。")
-        try:
-            return startup_photo(host, serial, code, tls)
-        finally:
-            live.camera_access.release()
+    def completion_photo(cancelled):
+        with live.finish_frames(lambda: stop.is_set() or cancelled()) as frames:
+            return first_valid_photo(frames)
 
     try:
-        events = PrintEvents(output, serial, prefs, webhook, completion_photo, stop.is_set, status)
+        events = PrintEvents(output, serial, prefs, webhook, completion_photo, stop.is_set, status,
+                             photo_revision=live.finish_photo_revision)
     except (OSError, ValueError) as err:
         events = None
         status("印刷イベントの保存状態を読み込めません。" + str(err))
@@ -248,8 +244,8 @@ def watch_events(host, serial, code, tls, output, prefs, webhook, stop, status, 
         client.on_connect, client.on_subscribe, client.on_message = connected, subscribed, reported
         def disconnected(c, *_):
             link.disconnect(c)
-            set_progress(None)
             live.set_printer_state(None)
+            set_progress(None)
             messages.put(None)
         client.on_disconnect = disconnected
         try:
@@ -282,11 +278,11 @@ def watch_events(host, serial, code, tls, output, prefs, webhook, stop, status, 
             status("印刷イベントを再接続します。" + str(err))
         finally:
             link.disconnect(client)
+            live.set_printer_state(None)
             client.disconnect()
             client.loop_stop()
             history.flush(force=True)
             set_progress(None)
-            live.set_printer_state(None)
         stop.wait(3)
 
 
@@ -314,7 +310,11 @@ def read_exact(stream, size, deadline, cancelled=None):
 def camera_frames(host, serial, code, tls, *, continuous=False, cancelled=None):
     auth = struct.pack("<4I32s32s", 64, 0x3000, 0, 0, b"bblp", code.encode("ascii"))
     with socket.create_connection((host, 6000), timeout=8) as sock:
+        if cancelled and cancelled():
+            return
         with tls.wrap_socket(sock, server_hostname=serial) as stream:
+            if cancelled and cancelled():
+                return
             stream.sendall(auth)
             deadline = time.monotonic() + 35
             index = 0
@@ -338,8 +338,8 @@ def camera_frames(host, serial, code, tls, *, continuous=False, cancelled=None):
                     yield frame
 
 
-def startup_photo(host, serial, code, tls):
-    with closing(camera_frames(host, serial, code, tls)) as frames:
+def first_valid_photo(frames):
+    with closing(frames):
         for frame in frames:
             try:
                 with Image.open(io.BytesIO(frame), formats=("JPEG",)) as image:
@@ -611,7 +611,7 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
                  preview=None, frames=None, notification_settings=None, start_guard=None, printer_link=None,
                  paused_frames=None, history=None, commit_lock=None):
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    if not prefs.ai_enabled:
+    if not prefs.ai_enabled or prefs.builtin_camera_enabled is False:
         return {"time": stamp, "event": "cancelled"}
     guard = start_guard or PrintStart()
 

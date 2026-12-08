@@ -173,6 +173,7 @@ class AndroidCameraTests(unittest.TestCase):
                 self.fail(f"Android endpoint did not return HTTP {expected}")
 
             session.live = live = LiveCamera()
+            session.save_settings("192.0.2.1", "DEMO", session.prefs, True)
             session.phase, session.print_progress = "waiting", {"state": "RUNNING", "percent": 35}
             live.set_printer_state("RUNNING")
             with live.condition:
@@ -212,7 +213,8 @@ class AndroidCameraTests(unittest.TestCase):
                     source_available.clear()
                     wait_for_status(503)
                     part_header = f"--a1frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(built_in)}\r\n\r\n"
-                    status, stream = request(live.url, limit=len(part_header) + len(built_in))
+                    printer_url = live.url
+                    status, stream = request(printer_url, limit=len(part_header) + len(built_in))
                     self.assertEqual(status, 200)
                     self.assertIn(built_in, stream)
                     attempts = fetch.call_count
@@ -221,6 +223,10 @@ class AndroidCameraTests(unittest.TestCase):
                     self.assertEqual(fetch.call_count, attempts)
                     source_available.set()
                     self.assertEqual(wait_for_status(200), external)
+                    self.assertEqual(request("/builtin-camera", "POST", editor, '{"builtin_camera_enabled":false}')[0], 200)
+                    self.assertFalse(json.loads(request("/status")[1])["builtin_camera_enabled"])
+                    self.assertEqual(request(printer_url)[0], 404)
+                    self.assertEqual(request(frame_url), (200, external))
                     self.assertEqual(request(settings_url, "POST", editor, '{"url":""}')[0], 200)
                     self.assertEqual(request(frame_url)[0], 404)
                 finally:

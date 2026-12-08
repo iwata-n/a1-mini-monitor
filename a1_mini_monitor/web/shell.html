@@ -84,18 +84,18 @@ function showPhase(s) {
   el('phase').dataset.active = s.phase !== 'stopped';
 }
 function disableActions(value) {
-  for (const id of ['start','stop','aiDetection']) if (el(id)) el(id).disabled = value;
+  for (const id of ['start','stop','aiDetection','builtinCamera']) if (el(id)) el(id).disabled = value;
 }
 function message(text) { el('message').textContent = text; el('message').hidden = !text; }
-async function fetchStatus() {
-  const response = await fetch('/status');
+async function fetchStatus(path = '/status') {
+  const response = await fetch(path);
   if (!response.ok) throw Error();
   return response.json();
 }
-async function poll(renderPage, onDisconnect) {
+async function poll(renderPage, onDisconnect, statusPath = () => '/status') {
   const rev = revision;
   try {
-    const data = await fetchStatus();
+    const data = await fetchStatus(statusPath());
     if (!busy && rev === revision) renderPage(data);
   } catch {
     if (!busy && rev === revision) {
@@ -104,7 +104,7 @@ async function poll(renderPage, onDisconnect) {
       disableActions(true);
       if (onDisconnect) onDisconnect();
     }
-  } finally { setTimeout(poll, 2000, renderPage, onDisconnect); }
+  } finally { setTimeout(poll, 2000, renderPage, onDisconnect, statusPath); }
 }
 async function action(path, data, onUnknown) {
   if (busy) return;

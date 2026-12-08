@@ -175,6 +175,7 @@ class SettingsTests(unittest.TestCase):
                 return {"event": "idle", "printer_state": "FINISH"}
             login = Mock()
             session = MonitorSession(args, run, Mock(), login, 600)
+            self.assertIsNone(session.prefs.builtin_camera_enabled)
             shutdown = threading.Event()
             worker = threading.Thread(target=session.maintain, args=(shutdown,))
             worker.start()
@@ -213,6 +214,12 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(session.prefs.notifications, ())
 
     def test_http_toggle_keeps_monitoring_and_discards_inflight_verdict(self):
+        for field, endpoint in (("ai_enabled", "/ai-detection"), ("builtin_camera_enabled", "/builtin-camera")):
+            with self.subTest(field=field):
+                self.check_http_toggle(field, endpoint)
+
+    def check_http_toggle(self, field, endpoint):
+        camera_toggle = field == "builtin_camera_enabled"
         image = Image.new("L", (400, 300), 180)
         pen = ImageDraw.Draw(image)
         for x in range(85, 320, 8):
@@ -287,7 +294,7 @@ class SettingsTests(unittest.TestCase):
                     conn.close()
 
             def toggle(enabled):
-                return request("/ai-detection", {"ai_enabled": enabled})
+                return request(endpoint, {field: enabled})
 
             try:
                 fields = dict(host="192.0.2.1", serial="DEMO", code="test",
@@ -298,6 +305,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertTrue(entered.wait(2))
                 _, before = request("/status")
                 self.assertTrue(before["preferences"]["ai_enabled"])
+                self.assertIsNone(before["preferences"]["builtin_camera_enabled"])
                 self.assertEqual(toggle("false")[0], 400)
                 with patch("a1_mini_monitor.webui.os.replace", side_effect=OSError("save failed")):
                     self.assertEqual(toggle(False)[0], 500)
@@ -306,21 +314,27 @@ class SettingsTests(unittest.TestCase):
 
                 status, off = toggle(False)
                 self.assertEqual(status, 200)
-                self.assertFalse(off["preferences"]["ai_enabled"])
+                self.assertFalse(off["preferences"][field])
+                self.assertEqual(off["preferences"]["ai_enabled"], camera_toggle)
                 self.assertEqual(off["phase"], "waiting")
                 self.assertIsNone(off["next_check"])
                 self.assertFalse(off["recheck_pending"])
-                self.assertFalse(MonitorSession(args, Mock(), Mock(), Mock(), 600).prefs.ai_enabled)
+                restored = MonitorSession(args, Mock(), Mock(), Mock(), 600)
+                self.assertIs(getattr(restored.prefs, field), False)
+                self.assertEqual(restored.prefs.ai_enabled, camera_toggle)
                 advance.set()
                 self.assertTrue(advanced.wait(2))
                 _, off = request("/status")
-                self.assertEqual(off["preview"]["url"], before["preview"]["url"])
+                if camera_toggle:
+                    self.assertEqual(off["preview"], {"state": "off"})
+                else:
+                    self.assertEqual(off["preview"]["url"], before["preview"]["url"])
                 self.assertEqual(off["print_progress"]["layer"], 4)
                 self.assertEqual(event_notify.call_count, 2)
                 self.assertEqual(inference_jobs, ["1"])
                 ai_notify.assert_not_called()
 
-                self.assertTrue(toggle(True)[1]["preferences"]["ai_enabled"])
+                self.assertTrue(toggle(True)[1]["preferences"][field])
                 release.set()
                 self.assertTrue(resumed.wait(2))
                 deadline = time.monotonic() + 2
@@ -331,7 +345,10 @@ class SettingsTests(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertTrue(on["preferences"]["ai_enabled"])
                 self.assertEqual(on["last"]["reason"], "現在のジョブ")
-                self.assertEqual(on["preview"]["url"], before["preview"]["url"])
+                if camera_toggle:
+                    self.assertNotEqual(on["preview"]["url"], before["preview"]["url"])
+                else:
+                    self.assertEqual(on["preview"]["url"], before["preview"]["url"])
                 self.assertEqual(inference_jobs, ["1", "2"])
                 self.assertEqual(ai_notify.call_count, 1)
                 self.assertEqual(session.watch.call_count, 1)

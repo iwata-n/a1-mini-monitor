@@ -91,7 +91,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in history.events(int(monitor.time.time()))],
                          ["auto_resume", "recheck_ok", "recheck_unclear", "recheck_pending", "anomaly"])
 
-    def test_startup_photo_accepts_dark_frame_and_closes_stream(self):
+    def test_completion_photo_accepts_dark_frame_and_closes_reader(self):
         closed = []
         def frames():
             try:
@@ -100,8 +100,7 @@ class MonitorTests(unittest.TestCase):
                 self.fail("An extra frame was requested")
             finally:
                 closed.append(True)
-        with patch.object(monitor, "camera_frames", return_value=frames()):
-            self.assertEqual(monitor.startup_photo("host", "serial", "code", None), self.dark)
+        self.assertEqual(monitor.first_valid_photo(frames()), self.dark)
         self.assertEqual(closed, [True])
 
     def test_selects_only_sharp_frame(self):

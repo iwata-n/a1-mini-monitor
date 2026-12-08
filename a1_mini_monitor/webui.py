@@ -15,9 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import anomalies, model_reference
-from . import android_camera
+from . import android_camera, live_camera
 from .slack_bot import deliver_bot, save_token
-from .live_camera import LiveCamera
 from .discovery import discover
 from .lan_codes import resolve
 from .openai_inspection import api_key
@@ -68,15 +67,18 @@ class MonitorSession:
         self.error = ""
         self.stop_requested = threading.Event()
         self.wake_check = threading.Event()
-        self.ai_revision = 0
+        self.inspection_revision = 0
 
-    def snapshot(self):
+    def snapshot(self, *, view_camera=False):
         with self.lock:
+            if view_camera and self.live:
+                self.live.request_view()
             progress = self.print_progress
             public_progress = {k: v for k, v in progress.items() if k != "_reference_run"} if progress else None
             state = dict(print_progress=public_progress, event_status=self.event_status, phase=self.phase, last=self.last, error=self.error, preview=self.live.snapshot() if self.live else None,
                          preferences=asdict(self.prefs), next_check=self.next_check, recheck_pending=self.recheck_pending)
             state["auto_reference"] = self.auto_reference.snapshot() if self.auto_reference else None
+            state["builtin_camera_configurable"] = self.settings_path.exists()
             if self.phase == "stopped":
                 state.update(host=self.host, serial=self.serial, models=self.models)
             history = self.history
@@ -119,13 +121,35 @@ class MonitorSession:
             prefs = replace(self.prefs, ai_enabled=enabled)
             self.save_settings(self.host, self.serial, prefs, self.enabled)
             self.prefs = prefs
-            self.ai_revision += 1
+            self.inspection_revision += 1
             self.next_check = None
             self.recheck_pending = False
             if not enabled:
                 self.phase = "waiting"
                 self.live.wake_samples()
             self.wake_check.set()
+
+    def update_builtin_camera(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("内蔵カメラの設定を確認してください。")
+        with self.lock:
+            if not self.settings_path.exists():
+                raise ValueError("先にプリンターの接続設定を保存してください。")
+            previous = self.prefs.builtin_camera_enabled
+            if previous == enabled:
+                return
+            prefs = replace(self.prefs, builtin_camera_enabled=enabled)
+            self.save_settings(self.host, self.serial, prefs, self.enabled)
+            self.prefs = prefs
+            if self.live:
+                self.live.set_enabled(enabled)
+            if previous is False or not enabled:
+                self.inspection_revision += 1
+                self.next_check = None
+                self.recheck_pending = False
+                if self.phase == "checking" and not enabled:
+                    self.phase = "waiting"
+                self.wake_check.set()
 
     def notification_settings(self):
         with self.lock:
@@ -180,12 +204,14 @@ class MonitorSession:
             prefs = data.get("preferences", asdict(self.prefs))
             if not isinstance(prefs, dict):
                 raise ValueError("監視設定を確認してください。")
-            prefs = Preferences.parse({"ai_enabled": self.prefs.ai_enabled, **prefs})
+            prefs = Preferences.parse({"ai_enabled": self.prefs.ai_enabled, **prefs,
+                                       "builtin_camera_enabled": self.prefs.builtin_camera_enabled})
             webhook = None
             if prefs.slack_transport == "webhook" and prefs.notifications:
                 webhook = slack_url(serial, data.get("webhook", ""))
             code = resolve(serial, code)
-            if prefs.ai_provider == "openai" and (prefs.ai_enabled or data.get("api_key")):
+            if prefs.ai_provider == "openai" and (data.get("api_key") or
+                    (prefs.ai_enabled and prefs.builtin_camera_enabled is not False)):
                 api_key(data.get("api_key", ""))
             if not automatic:
                 self.save_settings(host, serial, prefs, True)
@@ -196,7 +222,7 @@ class MonitorSession:
             self.stop_requested.clear()
             self.phase = "checking"
             self.print_progress = None
-            self.live = LiveCamera()
+            self.live = live_camera.LiveCamera(prefs.builtin_camera_enabled)
             threading.Thread(target=self._run, args=(host, serial, code, webhook), daemon=True).start()
 
     def stop(self, remember=True):
@@ -258,18 +284,19 @@ class MonitorSession:
                     if self.stop_requested.is_set():
                         break
                     prefs = self.prefs
-                    ai_revision = self.ai_revision
-                    self.phase = "checking" if prefs.ai_enabled else "waiting"
+                    revision = self.inspection_revision
+                    inspect = prefs.ai_enabled and prefs.builtin_camera_enabled is not False
+                    self.phase = "checking" if inspect else "waiting"
                     self.next_check = None
                     self.wake_check.clear()
                     current_guard = guard
-                if not prefs.ai_enabled:
+                if not inspect:
                     self.wake_check.wait()
                     continue
 
                 def inactive():
                     return (self.stop_requested.is_set() or current_guard is not guard
-                            or ai_revision != self.ai_revision)
+                            or revision != self.inspection_revision)
 
                 login_error = None
                 if verify_codex and not inactive():
@@ -300,7 +327,7 @@ class MonitorSession:
                 if current_guard.recheck:
                     delay = max(0, current_guard.recheck.due - time.monotonic())
                 with self.lock:
-                    if ai_revision != self.ai_revision or current_guard is not guard:
+                    if revision != self.inspection_revision or current_guard is not guard:
                         continue
                     if result["event"] != "recheck_wait":
                         self.last = result
@@ -351,9 +378,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in {f"127.0.0.1:{self.server.server_port}",
                                            f"localhost:{self.server.server_port}"}
 
-    def reply_status(self):
+    def reply_status(self, *, view_camera=False):
         session = self.server.session
-        state = session.snapshot()
+        state = session.snapshot(view_camera=view_camera)
         versions = []
         for name in (model_reference.DB, model_reference.AUTO_DB):
             if name == model_reference.AUTO_DB and (state["auto_reference"] or {}).get("state") != "ready":
@@ -418,6 +445,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply_page(title, fragment)
         if self.path == "/status":
             return self.reply_status()
+        if self.path == live_camera.VIEW_STATUS_PATH:
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return self.reply(403, {})
+            return self.reply_status(view_camera=True)
         if self.path == "/history":
             if self.headers.get("Sec-Fetch-Site") == "cross-site":
                 return self.reply(403, {})
@@ -459,7 +490,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.connection.settimeout(10)
             try:
-                for frame in live.frames(self.path):
+                for frame in live.frames(self.path, cancelled=lambda: not live.view_active(self.path)):
+                    if not live.view_active(self.path):
+                        break
                     self.wfile.write(f"--a1frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n".encode())
                     self.wfile.write(frame)
                     self.wfile.write(b"\r\n")
@@ -560,6 +593,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/ai-detection":
                 enabled = data.get("ai_enabled") if isinstance(data, dict) else None
                 self.server.session.update_ai_detection(enabled)
+                return self.reply_status()
+            if self.path == live_camera.SETTINGS_PATH:
+                enabled = data.get("builtin_camera_enabled") if isinstance(data, dict) else None
+                self.server.session.update_builtin_camera(enabled)
                 return self.reply_status()
             if self.path == "/slack-bot":
                 name = save_token(data.get("token") if isinstance(data, dict) else None)

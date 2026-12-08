@@ -92,6 +92,23 @@ class BotTests(unittest.TestCase):
             self.assertEqual([p.get("thread_ts") for p in posts], [None] + ["101.123456"] * 3)
             self.assertEqual(posts[-1]["initial_comment"], "印刷完了")
 
+    def test_revoked_photo_leaves_one_text_notification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "job.ts"
+            root.write_text("101.123456")
+            photo = Path(tmp) / "print.jpg"
+            photo.write_bytes(b"\xff\xd8data\xff\xd9")
+            self.api.side_effect = [
+                ({"file_id": "F123", "upload_url": "signed"}, set()),
+                ({"channel": CHANNEL_ID, "ts": "102.123456"}, set()),
+            ]
+            bot.deliver_bot("印刷完了", photo, thread_file=root,
+                            photo_cancelled=lambda: self.upload.called)
+            self.assertEqual([call.args[1] for call in self.api.call_args_list],
+                             ["files.getUploadURLExternal", "chat.postMessage"])
+            self.assertEqual(self.api.call_args.args[2]["text"], "印刷完了")
+            self.assertEqual(self.api.call_args.args[2]["thread_ts"], "101.123456")
+
     def test_concurrent_first_posts_share_one_parent(self):
         self.api.return_value = ({"channel": CHANNEL_ID, "ts": "101.123456"}, set())
         with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool:
