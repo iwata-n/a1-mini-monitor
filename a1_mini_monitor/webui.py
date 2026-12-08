@@ -62,6 +62,8 @@ class MonitorSession:
             self.prefs = Preferences.parse(stored)
         self.lock = threading.Lock()
         self.history = TelemetryHistory(self.args.output, self.serial)
+        self.history_views_lock = threading.Lock()
+        self.history_views = {}
         self.phase = "stopped"
         self.last = None
         self.error = ""
@@ -86,7 +88,7 @@ class MonitorSession:
         job = state["print_progress"] or {}
         now = int(time.time())
         state["history_id"] = history.id
-        state["print_history"] = history.events(now)
+        state["print_history"] = self.history_with_views(history.events(now))
         if not job.get("telemetry"):
             series = history.snapshot(now)
             latest = max((points[-1][0] for points in series.values() if points), default=None)
@@ -96,6 +98,30 @@ class MonitorSession:
         if history.error:
             state["event_status"] = history.error
         return state
+
+    def history_with_views(self, events):
+        keys = {event["inspection"] for event in events if "inspection" in event}
+        with self.history_views_lock:
+            missing = keys - self.history_views.keys()
+            views = {key: self.history_views.get(key, []) for key in keys}
+            if missing:
+                try:
+                    for record in anomalies.check_reports(self.args.output):
+                        key = anomalies.inspection_photo_name(record)
+                        if key in missing:
+                            views[key] = anomalies.inspection_views(record)
+                            missing.remove(key)
+                            if not missing:
+                                break
+                except OSError:
+                    # Leave unread entries eligible for a retry without hiding the event list.
+                    for key in missing:
+                        views.pop(key, None)
+            self.history_views = views
+        for event in events:
+            if cameras := views.get(event.get("inspection")):
+                event["camera_views"] = cameras
+        return events
 
     def save_settings(self, host, serial, prefs, enabled):
         self.args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -526,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
     def inspection_event(self):
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             return self.reply(403, {})
-        match = re.fullmatch(r"/inspection-events/([0-9]{1,12})/([a-z_]+)(?:/([0-9-]+\.jpg))?(/photo)?", self.path)
+        match = re.fullmatch(r"/inspection-events/([0-9]{1,12})/([a-z_]+)(?:/([0-9-]+\.jpg))?(?:/(photo|android-photo))?", self.path)
         if not match:
             return self.reply(404, {})
         stamp, kind, key, image = match.groups()
@@ -543,9 +569,11 @@ class Handler(BaseHTTPRequestHandler):
             record = anomalies.find_inspection(session.args.output, events[0])
             if record is None:
                 return self.reply(404, {})
-            photo = anomalies.inspection_file(session.args.output, record)
             if image:
+                photo = anomalies.inspection_file(session.args.output, record, android=image == "android-photo")
                 return self.reply(200, photo.read_bytes(), "image/jpeg") if photo else self.reply(404, {})
+            photo = anomalies.inspection_file(session.args.output, record)
+            android_photo = anomalies.inspection_file(session.args.output, record, android=True)
         except FileNotFoundError:
             return self.reply(404, {})
         except OSError:
@@ -554,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
                                                 "model_reference", "camera_views", "retaken", "action_status") if key in record}
         if photo is not None:
             detail["photo_url"] = self.path + "/photo"
+        if android_photo is not None:
+            detail["android_photo_url"] = self.path + "/android-photo"
         return self.reply(200, detail)
 
     def do_POST(self):

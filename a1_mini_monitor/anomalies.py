@@ -3,6 +3,7 @@ import html
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 
 
 PHOTO_NAME = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.jpg")
@@ -33,14 +34,28 @@ def inspection_photo_name(report):
     return name if PHOTO_NAME.fullmatch(name) else None
 
 
-def inspection_file(output, report):
-    name = inspection_photo_name(report)
-    if not name:
+def android_photo_path(builtin):
+    photo = Path(builtin)
+    return photo.with_stem(photo.stem + "-android")
+
+
+def inspection_file(output, report, *, android=False):
+    if not inspection_photo_name(report):
         return None
     path = output / report["photo"]
+    if android:
+        relative = android_photo_path(report["photo"])
+        if report.get("android_photo") != relative.as_posix() or "android" not in inspection_views(report):
+            return None
+        path = output / relative
     if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(output.resolve()):
         return path
     return None
+
+
+def inspection_views(report):
+    views = report.get("camera_views")
+    return [view for view in ("builtin", "android") if view in views] if isinstance(views, list) else []
 
 
 def inspection_kinds(report):
