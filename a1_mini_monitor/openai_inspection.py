@@ -31,7 +31,7 @@ def api_key(entered=""):
     return saved
 
 
-def inspect(photo, model, prompt, *, first_layer=False, reference=None, cancelled=lambda: False):
+def inspect(photo, model, prompt, *, first_layer=False, reference=None, android_jpeg=None, cancelled=lambda: False):
     image = base64.b64encode(photo.read_bytes()).decode("ascii")
     schema = json.loads(verdict_schema(first_layer).read_text(encoding="utf-8"))
     body = {"model": model, "store": False, "input": [{"role": "user", "content": [
@@ -39,6 +39,9 @@ def inspect(photo, model, prompt, *, first_layer=False, reference=None, cancelle
         {"type": "input_image", "image_url": "data:image/jpeg;base64," + image}]}],
         "text": {"format": {"type": "json_schema", "name": "print_inspection",
                             "strict": True, "schema": schema}}}
+    if android_jpeg is not None:
+        external = base64.b64encode(android_jpeg).decode("ascii")
+        body["input"][0]["content"].append({"type": "input_image", "image_url": "data:image/jpeg;base64," + external})
     if reference:
         diagram = base64.b64encode(reference).decode("ascii")
         body["input"][0]["content"].append({"type": "input_image", "image_url": "data:image/png;base64," + diagram})

@@ -1,17 +1,20 @@
+import base64
 import io
 import json
 import socket
 import struct
 import tempfile
+import threading
+import time
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from a1_mini_monitor import monitor
+from a1_mini_monitor import android_camera, monitor
 from a1_mini_monitor.printer_link import PrinterLink
 from a1_mini_monitor.telemetry_history import TelemetryHistory
 
@@ -38,6 +41,133 @@ class MonitorTests(unittest.TestCase):
 
     def check(self, frames, state="RUNNING"):
         return monitor.check(state, frames, self.ai, self.output, monitor.DEFAULT_ROI, 75)
+
+    @contextmanager
+    def external_camera(self, side_effect):
+        android = android_camera.AndroidCamera(self.output, interface="camera-test")
+        android.configure("http://192.168.0.20:8080/snapshot")
+        worker = threading.Thread(target=android.run)
+        with patch.object(android_camera, "fetch_frame", side_effect=side_effect) as fetch:
+            worker.start()
+            try:
+                yield android, fetch
+            finally:
+                android.close()
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+
+    def test_two_camera_inspection_sends_both_photos_to_responses(self):
+        args = SimpleNamespace(output=self.output, roi=monitor.DEFAULT_ROI, min_sharpness=75)
+        prefs = monitor.Preferences(ai_provider="openai", api_model="test-model", notifications=("ok",))
+        report = {"gcode_state": "RUNNING", "task_id": "1", "layer_num": 2}
+        for deposited, verdict in ((False, "waiting"), (True, "ok")):
+            with (self.subTest(deposited=deposited), self.external_camera(lambda *a, **kw: self.dark) as (android, fetch),
+                  patch.object(monitor, "printer_report", return_value=report),
+                  patch.object(monitor.openai_inspection, "api_key", return_value="fake-key"),
+                  patch.object(monitor.openai_inspection.http.client, "HTTPSConnection") as https,
+                  patch.object(monitor, "deliver_bot", return_value="test-link") as notify):
+                response = https.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = json.dumps({"status": "completed", "output": [
+                    {"type": "message", "content": [{"type": "output_text",
+                     "text": json.dumps({"verdict": verdict, "reason": "判定"})}]}]}).encode()
+                guard = monitor.PrintStart()
+                guard.deposited = deposited
+                result = monitor.monitor_once("host", "serial", "code", None, args, prefs, start_guard=guard,
+                                              frames=lambda: [self.clear], android=android)
+                fetch.assert_called_once_with(("192.168.0.20", 8080), interface="camera-test")
+                request = https.return_value.request
+                request.assert_called_once()
+                body = json.loads(request.call_args.args[2])
+                prompt, *images = body["input"][0]["content"]
+                self.assertIn("1枚目はプリンターの内蔵カメラ、2枚目はAndroid", prompt["text"])
+                self.assertEqual(images, [
+                    {"type": "input_image", "image_url": "data:image/jpeg;base64," +
+                     base64.b64encode(frame).decode("ascii")}
+                    for frame in (self.clear, self.dark)])
+                self.assertEqual(result["camera_views"], ["builtin", "android"])
+                self.assertEqual(result["event"], "inspection" if deposited else "startup_wait")
+                self.assertEqual(notify.call_count, int(deposited))
+                if deposited:
+                    self.assertEqual(notify.call_args.args[1].read_bytes(), self.clear)
+                self.assertEqual(json.loads((self.output / "checks.jsonl").read_text().splitlines()[-1]), result)
+                self.assertEqual(len(list(self.output.glob("*.jpg"))), 1 + int(deposited))
+
+    def test_inspection_ignores_failed_expired_and_previous_job_frames(self):
+        args = SimpleNamespace(output=self.output, roi=monitor.DEFAULT_ROI, min_sharpness=75)
+        report = {"gcode_state": "RUNNING", "task_id": "1", "layer_num": 2}
+        for failure in ("disconnected", "invalid", "late", "stale", "next_job"):
+            with self.subTest(failure=failure):
+                release = threading.Event()
+
+                def fetch(*_args, **_kwargs):
+                    if failure == "disconnected":
+                        raise ConnectionError()
+                    if failure == "invalid":
+                        raise ValueError("Invalid camera response")
+                    if failure == "late":
+                        release.wait(2)
+                    return self.dark
+
+                def frames():
+                    return [(self.clear, time.monotonic() - 10)] if failure == "stale" else [self.clear]
+
+                new_report = {**report, "task_id": "2"} if failure == "next_job" else report
+                with (patch.object(android_camera, "FETCH_TIMEOUT", 0.4),
+                      self.external_camera(fetch) as (android, get_frame),
+                      patch.object(monitor, "printer_report", side_effect=[report, new_report]),
+                      patch.object(monitor, "inspect_photo", return_value={"verdict": "ok", "reason": "判定"}) as ai):
+                    try:
+                        result = monitor.monitor_once("host", "serial", "code", None, args, frames=frames, android=android)
+                    finally:
+                        release.set()
+                    if failure == "next_job":
+                        self.assertEqual(result["event"], "job_changed")
+                        ai.assert_not_called()
+                    else:
+                        self.assertEqual(result["event"], "inspection")
+                        self.assertEqual(result["camera_views"], ["builtin"])
+                        self.assertNotIn("android_jpeg", ai.call_args.kwargs)
+                    self.assertEqual(get_frame.call_count, int(failure != "stale"))
+
+    def test_codex_receives_ordered_images_and_reference_in_one_invocation(self):
+        photo = self.output / "builtin.jpg"
+        photo.write_bytes(self.clear)
+        with patch.object(monitor.subprocess, "Popen") as popen:
+            def launched(command, *, cwd, **kwargs):
+                images = [Path(command[i + 1]) for i, token in enumerate(command) if token == "--image"]
+                self.assertEqual([image.read_bytes() for image in images], [self.clear, self.dark, b"diagram"])
+                self.assertEqual(command[command.index("--") + 1], "inspect")
+                Path(command[command.index("-o") + 1]).write_text('{"verdict":"ok","reason":"test"}')
+                return nullcontext(Mock(returncode=0, communicate=Mock(return_value=(None, ""))))
+
+            popen.side_effect = launched
+            result = monitor.inspect_photo(photo, prompt="inspect", android_jpeg=self.dark, reference=b"diagram")
+        self.assertEqual(result["verdict"], "ok")
+        popen.assert_called_once()
+        self.assertFalse(Path(popen.call_args.kwargs["cwd"]).exists())
+
+    def test_plate_check_and_paused_recheck_use_android(self):
+        args = SimpleNamespace(output=self.output, roi=monitor.DEFAULT_ROI, min_sharpness=75)
+        for state, layer, prompt, event in (("PREPARE", 0, monitor.BED_PROMPT, "startup_wait"),
+                                           ("PAUSE", 3, monitor.RECHECK_PROMPT, "inspection")):
+            report = {"gcode_state": state, "task_id": "1", "layer_num": layer}
+            guard, link = monitor.PrintStart(), Mock()
+            link.pause_state.return_value = "paused"
+            if state == "PAUSE":
+                guard.recheck = monitor.PauseRecheck(1, monitor.job_key(report), None, time.monotonic())
+            with (self.subTest(state=state), self.external_camera(lambda *a, **kw: self.dark) as (android, fetch),
+                  patch.object(monitor, "printer_report", return_value=report),
+                  patch.object(monitor, "inspect_photo", return_value={"verdict": "ok" if state == "PREPARE" else "unclear",
+                                                                      "reason": "判定"}) as ai):
+                result = monitor.monitor_once("host", "serial", "code", None, args, start_guard=guard, printer_link=link,
+                                              frames=lambda: [self.clear], paused_frames=lambda: [self.clear],
+                                              android=android)
+                self.assertEqual(result["event"], event)
+                self.assertEqual(result["camera_views"], ["builtin", "android"])
+                self.assertIn(prompt, ai.call_args.args[2])
+                self.assertEqual(ai.call_args.kwargs["android_jpeg"], self.dark)
+                fetch.assert_called_once()
 
     def test_auto_pause_and_ten_minute_rechecks_resume_only_after_clear_fresh_photo(self):
         link = PrinterLink()

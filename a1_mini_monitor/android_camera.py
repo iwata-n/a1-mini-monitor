@@ -1,4 +1,6 @@
-"""Fetch one shared, on-demand JPEG from a configured Android LAN camera."""
+"""Share on-demand Android JPEGs between viewers and inspections."""
+from contextlib import contextmanager
+from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from io import BytesIO
 from ipaddress import IPv4Address, IPv4Network
@@ -108,6 +110,7 @@ class AndroidCamera:
         self._demand_until = 0
         self._revision = 0
         self._closed = False
+        self._inspection = None
 
     def settings(self):
         with self.changed:
@@ -156,10 +159,26 @@ class AndroidCamera:
             self.changed.notify_all()
             return self._state, self._frame
 
+    @contextmanager
+    def inspection(self, cancelled):
+        # A capture owns its frames only for this burst, on this configuration.
+        with self.changed:
+            capture = (_InspectionCapture(self, cancelled)
+                       if self._source is not None and not self._closed and not cancelled() else None)
+            self._inspection = capture
+        try:
+            yield capture
+        finally:
+            with self.changed:
+                if self._inspection is capture:
+                    self._inspection = None
+                    self.changed.notify_all()
+
     def run(self):
         retry = 2
         next_fetch = 0
         revision = -1
+        last_digest = None
         while True:
             with self.changed:
                 if self._closed:
@@ -167,28 +186,92 @@ class AndroidCamera:
                 if revision != self._revision:
                     revision = self._revision
                     next_fetch, retry = 0, 2
+                    last_digest = None
                 now = time.monotonic()
-                if self._source is None or now >= self._demand_until:
+                capture = self._inspection
+                target = capture.pending(now) if capture is not None else None
+                viewing = now < self._demand_until
+                if self._source is None or not (viewing or target is not None):
                     self._frame, self._state = None, 202
                     self.changed.wait()
                     continue
                 if now < next_fetch:
-                    self.changed.wait(min(next_fetch, self._demand_until) - now)
+                    demand = self._demand_until if viewing else target + FETCH_TIMEOUT
+                    self.changed.wait(min(next_fetch, demand) - now)
                     continue
                 source = self._source
+                started = now
             try:
                 frame = fetch_frame(source, interface=self.interface)
             except (OSError, ValueError, HTTPException, SyntaxError, Image.DecompressionBombError):
                 frame = None
+            digest = sha256(frame).digest() if frame is not None else None
             with self.changed:
                 if revision != self._revision or self._closed:
                     continue
                 self._frame, self._state = frame, 200 if frame is not None else 503
+                finished = time.monotonic()
+                # /snapshot can return the same cached JPEG without a capture timestamp.
+                # Leave the request pending so the next frame can still match before the deadline.
+                if (target is not None and capture is self._inspection
+                        and (digest is None or digest != last_digest)):
+                    capture.deliver(target, started, finished, frame)
+                if digest is not None:
+                    last_digest = digest
+                self.changed.notify_all()
                 delay = FRAME_INTERVAL if frame is not None else retry
                 retry = 2 if frame is not None else min(MAX_RETRY, retry * 2)
-                next_fetch = time.monotonic() + delay
+                next_fetch = finished + delay
 
     def close(self):
         with self.changed:
             self._closed = True
             self.changed.notify_all()
+
+
+class _InspectionCapture:
+    def __init__(self, camera, cancelled):
+        self.camera = camera
+        self.cancelled = cancelled
+        self.revision = camera._revision
+        self.target = None
+        self.attempted = None
+        self.frame = None
+
+    def active(self):
+        return (self.camera._inspection is self and self.camera._revision == self.revision
+                and not self.camera._closed and not self.cancelled())
+
+    def select(self, received_at):
+        with self.camera.changed:
+            self.target = received_at
+            if self.frame is not None:
+                started, finished, _ = self.frame
+                if not self._matches(started, finished):
+                    self.frame = None
+            self.camera.changed.notify_all()
+
+    def _matches(self, started, finished):
+        # With no exposure timestamp, bound both ends of the snapshot request.
+        return self.target - FETCH_TIMEOUT <= started <= finished <= self.target + FETCH_TIMEOUT
+
+    def pending(self, now):
+        if (self.active() and self.target is not None and self.target != self.attempted
+                and self.frame is None and now < self.target + FETCH_TIMEOUT):
+            return self.target
+        return None
+
+    def deliver(self, target, started, finished, frame):
+        self.attempted = target
+        if self.active() and frame is not None and self._matches(started, finished):
+            self.frame = (started, finished, frame)
+
+    def wait(self):
+        with self.camera.changed:
+            while self.pending(time.monotonic()) is not None:
+                left = self.target + FETCH_TIMEOUT - time.monotonic()
+                self.camera.changed.wait(max(0, min(left, 0.1)))
+
+    def jpeg(self):
+        with self.camera.changed:
+            return self.frame[2] if self.frame is not None and self.active() else None

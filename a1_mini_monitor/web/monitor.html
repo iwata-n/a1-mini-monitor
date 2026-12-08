@@ -164,7 +164,9 @@ function render(s) {
   const alert = Boolean(s.error || r?.error || r?.verdict === 'suspect' || r?.resume_confirmed === false);
   el('result').dataset.tone = alert ? 'alert' : r?.verdict === 'ok' ? 'ok' : 'neutral';
   const detail = el('inspectionDetail');
-  const extra = [r?.reason || r?.error,r?.model_reference,r?.retaken && '再撮影済み',
+  const views = r?.camera_views?.includes('android') ? '撮影視点　内蔵・Android' :
+    r?.camera_views?.includes('builtin') ? '撮影視点　内蔵' : '';
+  const extra = [r?.reason || r?.error,views,r?.model_reference,r?.retaken && '再撮影済み',
     r?.resume_confirmed === undefined && r?.action_status,r?.slack_status].filter(Boolean).join('\n');
   el('resultDetail').textContent = extra;
   detail.hidden = !extra && !s.event_status;

@@ -248,7 +248,9 @@ const renderPrinterTelemetry = (() => {
       node('inspectionReason').textContent = detail.reason || detail.error || '判定理由の記録がありません。';
       node('inspectionAction').textContent = detail.action_status || '';
       node('inspectionAction').hidden = !detail.action_status;
-      const meta = [detail.model_reference, Number.isFinite(detail.frames) && '候補 ' + detail.frames + '枚',
+      const views = detail.camera_views?.includes('android') ? '内蔵・Android' :
+        detail.camera_views?.includes('builtin') ? '内蔵' : '';
+      const meta = [views, detail.model_reference, Number.isFinite(detail.frames) && '候補 ' + detail.frames + '枚',
         Number.isFinite(detail.sharpness) && '鮮明度 ' + detail.sharpness, detail.retaken && '再撮影済み'].filter(Boolean);
       node('inspectionMeta').textContent = meta.join(' · ');
       node('inspectionMeta').hidden = !meta.length;

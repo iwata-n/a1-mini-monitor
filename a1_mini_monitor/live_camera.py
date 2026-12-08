@@ -28,6 +28,7 @@ class LiveCamera:
         self.photo = None
         self.sequence = 0
         self.received_at = None
+        self.frame_time = None
         self.error = ""
 
     @property
@@ -48,6 +49,7 @@ class LiveCamera:
             self.url = "/camera/" + uuid4().hex if running else None
             self.photo = None
             self.received_at = None
+            self.frame_time = None
             self.error = ""
             self.condition.notify_all()
 
@@ -140,6 +142,7 @@ class LiveCamera:
                                 break
                             self.photo = frame
                             self.received_at = round(time.time() * 1000)
+                            self.frame_time = time.monotonic()
                             self.sequence += 1
                             self.error = ""
                             self.condition.notify_all()
@@ -158,7 +161,7 @@ class LiveCamera:
             self.condition.notify_all()
 
     def frames(self, url, *, limit=None, deadline=None, after=-1, inspection_run=None, paused=False,
-               cancelled=lambda: False):
+               cancelled=lambda: False, timestamped=False):
         count = 0
         while limit is None or count < limit:
             with self.condition:
@@ -172,10 +175,11 @@ class LiveCamera:
                 if not changed or ended():
                     return
                 frame, after = self.photo, self.sequence
+                received_at = self.frame_time
             count += 1
-            yield frame
+            yield (frame, received_at) if timestamped else frame
 
-    def sample(self, limit, *, paused=False, cancelled=lambda: False):
+    def sample(self, limit, *, paused=False, cancelled=lambda: False, timestamped=False):
         # Collect distinct new frames inside this inspection's capture window.
         deadline = time.monotonic() + CAPTURE_TIMEOUT
         with self.condition:
@@ -186,7 +190,7 @@ class LiveCamera:
                 return
             url, after = self.url, self.sequence
         yield from self.frames(url, limit=limit, deadline=deadline, after=after,
-                               inspection_run=run, paused=paused, cancelled=cancelled)
+                               inspection_run=run, paused=paused, cancelled=cancelled, timestamped=timestamped)
 
     @contextmanager
     def finish_frames(self, cancelled):

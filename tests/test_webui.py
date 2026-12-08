@@ -14,7 +14,7 @@ from a1_mini_monitor.print_events import PrintEvents
 from a1_mini_monitor.telemetry_history import TelemetryHistory
 from a1_mini_monitor.webui import Handler, MonitorSession
 from PIL import Image, ImageDraw
-from a1_mini_monitor import monitor
+from a1_mini_monitor import android_camera, monitor
 from tests.test_monitor import as_jpeg
 
 
@@ -41,9 +41,11 @@ class SettingsTests(unittest.TestCase):
             stamp = int(time.time())
             name = "20261206-080002-000001.jpg"
             (directory / name).write_bytes(b"jpeg")
-            (directory / "checks.jsonl").write_text(json.dumps({
+            log = directory / "checks.jsonl"
+            record = {
                 "event": "inspection", "verdict": "ok", "reason": "確認済み", "photo": name, "progress": "ジョブ名",
-            }) + "\n")
+            }
+            log.write_text(json.dumps(record) + "\n")
             history = TelemetryHistory()
             history.record_event(stamp, "inspection_ok", 8, 20, inspection=name)
             request = object.__new__(Handler)
@@ -55,6 +57,11 @@ class SettingsTests(unittest.TestCase):
             request.path = path
             request.inspection_event()
             request.reply.assert_called_once_with(200, {"verdict": "ok", "reason": "確認済み", "photo_url": path + "/photo"})
+            request.reply.reset_mock()
+            log.write_text(json.dumps({**record, "camera_views": ["builtin", "android"]}) + "\n")
+            request.inspection_event()
+            request.reply.assert_called_once_with(200, {"verdict": "ok", "reason": "確認済み", "photo_url": path + "/photo",
+                                                        "camera_views": ["builtin", "android"]})
             request.reply.reset_mock()
             request.path = path + "/photo"
             request.inspection_event()
@@ -225,6 +232,8 @@ class SettingsTests(unittest.TestCase):
         for x in range(85, 320, 8):
             pen.line((x, 90, x, 235), fill=45, width=3)
         frame = as_jpeg(image)
+        external = {key: as_jpeg(Image.new("RGB", (160, 90), color))
+                    for key, color in (("1", "blue"), ("2", "green"))}
         entered, release, advance, advanced, watch_ready = [threading.Event() for _ in range(5)]
         resumed = threading.Event()
         job = {"gcode_state": "RUNNING", "task_id": "1", "layer_num": 2,
@@ -252,6 +261,7 @@ class SettingsTests(unittest.TestCase):
 
         inference_jobs = []
         def infer(*args, cancelled, **kwargs):
+            self.assertEqual(kwargs["android_jpeg"], external[job["task_id"]])
             inference_jobs.append(job["task_id"])
             if len(inference_jobs) == 1:
                 entered.set()
@@ -271,6 +281,8 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 patch("a1_mini_monitor.monitor.printer_report", side_effect=read), \
                 patch("a1_mini_monitor.monitor.openai_inspection.inspect", side_effect=infer), \
+                patch.object(android_camera, "fetch_frame", side_effect=lambda *a, **kw: external[job["task_id"]]) as fetch, \
+                patch.object(android_camera, "FRAME_INTERVAL", 0.01), \
                 patch("a1_mini_monitor.webui.api_key"), \
                 patch("a1_mini_monitor.monitor.deliver_bot", side_effect=notify) as ai_notify, \
                 patch("a1_mini_monitor.print_events.deliver_bot", return_value="link") as event_notify, \
@@ -278,6 +290,9 @@ class SettingsTests(unittest.TestCase):
             args = SimpleNamespace(output=Path(folder), roi=monitor.DEFAULT_ROI, min_sharpness=75)
             server.session = session = MonitorSession(args, monitor.monitor_once, Mock(), Mock(), 600,
                                                       watch=Mock(side_effect=watch), camera=camera, burst_size=1)
+            session.android_camera.configure("http://192.168.0.20:8080/snapshot")
+            android_worker = threading.Thread(target=session.android_camera.run)
+            android_worker.start()
             server_worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             server_worker.start()
 
@@ -304,6 +319,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertTrue(watch_ready.wait(2))
                 self.assertTrue(entered.wait(2))
                 _, before = request("/status")
+                self.assertEqual(fetch.call_count, 1)
                 self.assertTrue(before["preferences"]["ai_enabled"])
                 self.assertIsNone(before["preferences"]["builtin_camera_enabled"])
                 self.assertEqual(toggle("false")[0], 400)
@@ -332,6 +348,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(off["print_progress"]["layer"], 4)
                 self.assertEqual(event_notify.call_count, 2)
                 self.assertEqual(inference_jobs, ["1"])
+                self.assertEqual(fetch.call_count, 1)
                 ai_notify.assert_not_called()
 
                 self.assertTrue(toggle(True)[1]["preferences"][field])
@@ -345,11 +362,13 @@ class SettingsTests(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertTrue(on["preferences"]["ai_enabled"])
                 self.assertEqual(on["last"]["reason"], "現在のジョブ")
+                self.assertEqual(on["last"]["camera_views"], ["builtin", "android"])
                 if camera_toggle:
                     self.assertNotEqual(on["preview"]["url"], before["preview"]["url"])
                 else:
                     self.assertEqual(on["preview"]["url"], before["preview"]["url"])
                 self.assertEqual(inference_jobs, ["1", "2"])
+                self.assertEqual(fetch.call_count, 2)
                 self.assertEqual(ai_notify.call_count, 1)
                 self.assertEqual(session.watch.call_count, 1)
                 self.assertEqual(len(list(args.output.rglob("*.jpg"))), 1)
@@ -364,6 +383,8 @@ class SettingsTests(unittest.TestCase):
                 release.set()
                 advance.set()
                 session.stop(remember=False)
+                session.android_camera.close()
+                android_worker.join(2)
                 server.shutdown()
                 server_worker.join(2)
                 deadline = time.monotonic() + 2
