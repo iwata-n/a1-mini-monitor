@@ -48,7 +48,8 @@ class MonitorSession:
         self.print_progress = None
         self.auto_reference = None
         self.settings_path = args.output / "printer.json"
-        self.android_camera = android_camera.AndroidCamera(args.output)
+        self.android_camera = android_camera.AndroidCamera(
+            args.output, interface=os.getenv("A1_ANDROID_CAMERA_INTERFACE"))
         self.host = os.getenv("BAMBU_IP", "")
         self.serial = os.getenv("BAMBU_SERIAL", "")
         self.enabled = False

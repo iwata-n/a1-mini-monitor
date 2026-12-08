@@ -49,13 +49,21 @@ def _interrupt(connection_socket):
         pass
 
 
-def fetch_frame(source):
+def fetch_frame(source, *, interface=None):
     # One deadline covers the full response, including a peer that drips bytes.
     deadline = time.monotonic() + FETCH_TIMEOUT
     conn = HTTPConnection(*source, timeout=FETCH_TIMEOUT)
     timer = None
     try:
-        conn.connect()
+        if interface:
+            if not hasattr(socket, "SO_BINDTODEVICE"):
+                raise OSError("Camera interface binding is unavailable")
+            conn.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            conn.sock.settimeout(FETCH_TIMEOUT)
+            conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
+            conn.sock.connect(source)
+        else:
+            conn.connect()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError()
@@ -84,8 +92,9 @@ def fetch_frame(source):
 
 
 class AndroidCamera:
-    def __init__(self, output):
+    def __init__(self, output, *, interface=None):
         self.path = output / "android-camera.json"
+        self.interface = interface
         self.changed = threading.Condition()
         self._source = None
         try:
@@ -168,7 +177,7 @@ class AndroidCamera:
                     continue
                 source = self._source
             try:
-                frame = fetch_frame(source)
+                frame = fetch_frame(source, interface=self.interface)
             except (OSError, ValueError, HTTPException, SyntaxError, Image.DecompressionBombError):
                 frame = None
             with self.changed:

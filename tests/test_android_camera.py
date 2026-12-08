@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import socket
 import tempfile
 import threading
 import time
@@ -119,6 +120,26 @@ class AndroidCameraTests(unittest.TestCase):
                 android_camera.fetch_frame(upstream.server_address)
             self.assertLess(time.monotonic() - start, 0.65)
 
+    @unittest.skipUnless(hasattr(socket, "SO_BINDTODEVICE"), "Linux interface binding")
+    def test_snapshot_can_bind_to_a_camera_interface(self):
+        bindings = []
+        setsockopt = socket.socket.setsockopt
+
+        def record_binding(sock, level, option, value):
+            if (level, option) == (socket.SOL_SOCKET, socket.SO_BINDTODEVICE):
+                bindings.append(value)
+            else:
+                setsockopt(sock, level, option, value)
+
+        with running_server(SnapshotStub) as upstream:
+            upstream.paths = []
+            frame = jpeg("blue")
+            upstream.result = 200, {"Content-Type": "image/jpeg"}, [frame]
+            with patch.object(socket.socket, "setsockopt", record_binding):
+                self.assertEqual(android_camera.fetch_frame(upstream.server_address, interface="camera0"), frame)
+            self.assertEqual(bindings, [b"camera0\0"])
+            self.assertEqual(upstream.paths, ["/snapshot"])
+
     def test_viewer_keeps_printer_camera_during_android_outage_and_recovery(self):
         with (tempfile.TemporaryDirectory() as work, running_server(Handler) as monitor,
               running_server(Viewer) as viewer, patch("a1_mini_monitor.tailnet_viewer.MONITOR_PORT", monitor.server_port)):
@@ -160,7 +181,8 @@ class AndroidCameraTests(unittest.TestCase):
             source_available = threading.Event()
             source_available.set()
 
-            def camera_reply(_):
+            def camera_reply(_, *, interface):
+                self.assertIsNone(interface)
                 if source_available.is_set():
                     return external
                 raise ConnectionError()
