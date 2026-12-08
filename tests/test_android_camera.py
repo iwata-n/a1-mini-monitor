@@ -140,6 +140,89 @@ class AndroidCameraTests(unittest.TestCase):
             self.assertEqual(bindings, [b"camera0\0"])
             self.assertEqual(upstream.paths, ["/snapshot"])
 
+    def test_inflight_frame_from_previous_inspection_is_not_reused(self):
+        with tempfile.TemporaryDirectory() as work:
+            camera = android_camera.AndroidCamera(Path(work))
+            camera.configure(CAMERA_URL)
+            old_frame, new_frame = jpeg("red"), jpeg("blue")
+            started, release = threading.Event(), threading.Event()
+
+            def previous_frame(*args, **kwargs):
+                started.set()
+                release.wait(2)
+                return old_frame
+
+            def fetch(*args, **kwargs):
+                return previous_frame() if not started.is_set() else new_frame
+
+            worker = threading.Thread(target=camera.run, daemon=True)
+            with (patch.object(android_camera, "fetch_frame", side_effect=fetch) as request,
+                  patch.object(android_camera, "FRAME_INTERVAL", 0.01)):
+                worker.start()
+                try:
+                    with camera.inspection(lambda: False) as first:
+                        first.select(time.monotonic())
+                        self.assertTrue(started.wait(2))
+                    with camera.inspection(lambda: False) as second:
+                        second.select(time.monotonic())
+                        release.set()
+                        second.wait()
+                        self.assertEqual(second.jpeg(), new_frame)
+                    self.assertEqual(request.call_count, 2)
+                finally:
+                    release.set()
+                    camera.close()
+                    worker.join(2)
+
+    def test_cancel_during_android_wait_releases_inspection(self):
+        with tempfile.TemporaryDirectory() as work:
+            camera = android_camera.AndroidCamera(Path(work))
+            camera.configure(CAMERA_URL)
+            cancelled, started, release = [threading.Event() for _ in range(3)]
+
+            def fetch(*args, **kwargs):
+                started.set()
+                release.wait(2)
+                return jpeg("blue")
+
+            worker = threading.Thread(target=camera.run, daemon=True)
+            with patch.object(android_camera, "fetch_frame", side_effect=fetch):
+                worker.start()
+                try:
+                    with camera.inspection(cancelled.is_set) as capture:
+                        capture.select(time.monotonic())
+                        self.assertTrue(started.wait(2))
+                        cancelled.set()
+                        capture.wait()
+                        self.assertIsNone(capture.jpeg())
+                finally:
+                    release.set()
+                    camera.close()
+                    worker.join(2)
+
+    def test_cached_jpeg_from_viewing_is_not_counted_as_a_new_snapshot(self):
+        with tempfile.TemporaryDirectory() as work:
+            camera = android_camera.AndroidCamera(Path(work))
+            camera.configure(CAMERA_URL)
+            frame = jpeg("blue")
+            camera.get_frame()
+            worker = threading.Thread(target=camera.run, daemon=True)
+            with (patch.object(android_camera, "fetch_frame", return_value=frame),
+                  patch.object(android_camera, "FETCH_TIMEOUT", 0.2),
+                  patch.object(android_camera, "FRAME_INTERVAL", 0.05)):
+                worker.start()
+                try:
+                    with camera.changed:
+                        self.assertTrue(camera.changed.wait_for(lambda: camera.get_frame()[0] == 200, timeout=2))
+                    with camera.inspection(lambda: False) as capture:
+                        capture.select(time.monotonic())
+                        capture.wait()
+                        self.assertIsNone(capture.jpeg())
+                    self.assertEqual(camera.get_frame(), (200, frame))
+                finally:
+                    camera.close()
+                    worker.join(2)
+
     def test_viewer_keeps_printer_camera_during_android_outage_and_recovery(self):
         with (tempfile.TemporaryDirectory() as work, running_server(Handler) as monitor,
               running_server(Viewer) as viewer, patch("a1_mini_monitor.tailnet_viewer.MONITOR_PORT", monitor.server_port)):

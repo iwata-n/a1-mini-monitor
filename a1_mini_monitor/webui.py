@@ -245,8 +245,11 @@ class MonitorSession:
             with self.lock:
                 previous = self.print_progress or {}
                 current = value or {}
+                previous_run = previous.get("_reference_run")
+                current_run = current.get("_reference_run")
                 if (current.get("state") in ("PREPARE", "RUNNING") and
-                        previous.get("state") in ("FINISH", "IDLE", "FAILED")):
+                        (previous.get("state") in ("FINISH", "IDLE", "FAILED")
+                         or previous_run and current_run and previous_run != current_run)):
                     guard = PrintStart()
                     self.wake_check.set()
                 elif previous.get("layer") == 0 and (current.get("layer") or 0) > 0:
@@ -312,10 +315,11 @@ class MonitorSession:
                               "event": "analysis_error", "error": login_error}
                 else:
                     result = self.run_check(host, serial, code, tls, self.args, prefs, webhook,
-                                            inactive, frames=lambda: live.sample(self.burst_size, cancelled=inactive),
+                                            inactive, frames=lambda: live.sample(self.burst_size, cancelled=inactive, timestamped=True),
                                             notification_settings=self.notification_settings, start_guard=current_guard, printer_link=link,
-                                            paused_frames=lambda: live.sample(self.burst_size, paused=True, cancelled=inactive),
-                                            history=self.history, commit_lock=self.lock)
+                                            paused_frames=lambda: live.sample(self.burst_size, paused=True, cancelled=inactive,
+                                                                              timestamped=True),
+                                            history=self.history, commit_lock=self.lock, android=self.android_camera)
                 delay = max(0, prefs.minutes * 60 - (time.monotonic() - start))
                 if login_error is not None or result["event"] in ("idle", "printer_error", "job_changed"):
                     delay = 30
@@ -547,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self.reply(503, {})
         detail = {key: record[key] for key in ("verdict", "reason", "error", "frames", "sharpness",
-                                                "model_reference", "retaken", "action_status") if key in record}
+                                                "model_reference", "camera_views", "retaken", "action_status") if key in record}
         if photo is not None:
             detail["photo_url"] = self.path + "/photo"
         return self.reply(200, detail)

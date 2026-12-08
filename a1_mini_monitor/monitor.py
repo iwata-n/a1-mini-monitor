@@ -16,6 +16,7 @@ import ssl
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ import numpy as np
 import paho.mqtt.client as mqtt
 from PIL import Image, UnidentifiedImageError
 
-from . import anomalies, model_reference, openai_inspection
+from . import android_camera, anomalies, model_reference, openai_inspection
 from .lan_codes import resolve
 from .print_events import PrintEvents, PrintProgress, PrintRunTracker, PrintStart, before_layers, changed_job, job_fields, progress
 from .printer_reference import run_id
@@ -43,7 +44,7 @@ DEFAULT_ROI = (0.2, 0.25, 0.8, 0.85)
 BURST_SIZE = 8
 INTERVAL = 600
 RECHECK_INTERVAL = 10 * 60
-PROMPT = """添付の写真1枚から、FDM方式の3Dプリンターの造形状態を確認してください。
+PROMPT = """添付の写真から、FDM方式の3Dプリンターの造形状態を確認してください。
 スパゲティ状の押出、プレートからの剥離・ずれ、崩れなどが見えたら suspect。
 サポート、ブリム、パージタワーは正常な場合があります。見える範囲で異常の徴候がなければ ok。
 暗さ、ブレ、遮蔽、小さすぎる造形物などで判断できなければ unclear。
@@ -366,40 +367,49 @@ def sharpness(frame, roi):
 
 
 def check(state, frames, analyze, output, roi, threshold, before_ai=None, preview=None, *,
-          bed_check=False, paused_check=False, cancelled=lambda: False):
+          bed_check=False, paused_check=False, cancelled=lambda: False, android=None):
     if state != "RUNNING" and not (bed_check and state == "PREPARE") and not (paused_check and state == "PAUSE"):
         return {"event": "idle", "printer_state": state}
     best, score, count = None, 0.0, 0
-    for frame in frames():
+    with android.inspection(cancelled) if android is not None else nullcontext() as capture:
+        for sample in frames():
+            if cancelled():
+                return {"event": "cancelled"}
+            frame, received_at = sample if isinstance(sample, tuple) else (sample, time.monotonic())
+            try:
+                quality = sharpness(frame, roi)
+            except (UnidentifiedImageError, OSError, ValueError):
+                continue
+            if count == 0 and preview is not None:
+                preview(frame)
+            count += 1
+            if quality > score:
+                best, score = frame, quality
+                if capture is not None and score >= threshold:
+                    capture.select(received_at)
         if cancelled():
             return {"event": "cancelled"}
-        try:
-            quality = sharpness(frame, roi)
-        except (UnidentifiedImageError, OSError, ValueError):
-            continue
-        if count == 0 and preview is not None:
-            preview(frame)
-        count += 1
-        if quality > score:
-            best, score = frame, quality
-    if cancelled():
-        return {"event": "cancelled"}
-    if count == 0:
-        raise ValueError("有効なJPEG画像を取得できません")
-    details = {"frames": count, "sharpness": round(score, 2)}
-    if best is None or score < threshold:
-        return {"event": "quality_skip", **details}
-    if before_ai is not None:
-        skip = before_ai()
-        if skip:
-            return skip
+        if count == 0:
+            raise ValueError("有効なJPEG画像を取得できません")
+        details = {"frames": count, "sharpness": round(score, 2)}
+        if best is None or score < threshold:
+            return {"event": "quality_skip", **details}
+        if capture is not None:
+            capture.wait()
+        if cancelled():
+            return {"event": "cancelled"}
+        if before_ai is not None:
+            skip = before_ai()
+            if skip:
+                return skip
+        android_jpeg = capture.jpeg() if capture is not None else None
     stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
     photo = output / f"{stamp}.jpg"
     photo.write_bytes(best)
     try:
         if cancelled():
             raise RuntimeError("AI判定を中止しました。")
-        result = analyze(photo)
+        result = analyze(photo, android_jpeg=android_jpeg) if android_jpeg is not None else analyze(photo)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
         result = {"event": "analysis_error", "error": str(err)}
     if cancelled():
@@ -407,6 +417,7 @@ def check(state, frames, analyze, output, roi, threshold, before_ai=None, previe
         return {"event": "cancelled"}
     if result.get("event") == "analysis_error":
         return {**result, "photo": photo.name, **details}
+    details["camera_views"] = ["builtin", "android"] if android_jpeg is not None else ["builtin"]
     return {"event": "inspection", "photo": photo.name, **result, **details}
 
 
@@ -419,19 +430,24 @@ def verify_login():
         raise RuntimeError("codex login で ChatGPT アカウントにログインしてください")
 
 
-def inspect_photo(photo, model="", prompt=PROMPT, *, first_layer=False, reference=None, cancelled=lambda: False):
+def inspect_photo(photo, model="", prompt=PROMPT, *, first_layer=False, reference=None, android_jpeg=None,
+                  cancelled=lambda: False):
     with tempfile.TemporaryDirectory(prefix="a1-inspect-") as workspace:
         answer = Path(workspace) / "result.json"
         command = ["codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
                    "-c", 'forced_login_method="chatgpt"', "--sandbox", "read-only",
                    "--disable", "apps", "--disable", "shell_tool", "--output-schema",
                    str(verdict_schema(first_layer)), "-o", str(answer),
-                   "--image", str(photo.resolve()), "--", prompt]
+                   "--image", str(photo.resolve())]
+        if android_jpeg is not None:
+            external = Path(workspace) / "android.jpg"
+            external.write_bytes(android_jpeg)
+            command.extend(["--image", str(external)])
         if reference:
             diagram = Path(workspace) / "planned-layer.png"
             diagram.write_bytes(reference)
-            index = command.index("--")
-            command[index:index] = ["--image", str(diagram)]
+            command.extend(["--image", str(diagram)])
+        command.extend(["--", prompt])
         if model:
             command[2:2] = ["--model", model]
         env = codex_env()
@@ -481,7 +497,7 @@ def printer_tls():
     return tls
 
 
-def inspect_report(report, guard, read_report, frames, prefs, args, cancelled, preview, commit_lock=None):
+def inspect_report(report, guard, read_report, frames, prefs, args, cancelled, preview, commit_lock=None, *, android=None):
     guard.observe(report)
     state = report["gcode_state"]
     if state not in ("PREPARE", "RUNNING"):
@@ -518,14 +534,14 @@ def inspect_report(report, guard, read_report, frames, prefs, args, cancelled, p
         if cancelled():
             return {"event": "cancelled"}
 
-    def analyze(photo):
+    def analyze(photo, **images):
         nonlocal used_reference
         first_layer = not bed and not guard.deposited
         instruction, options, used_reference = photo_reference(args.output, reference_report, prompt)
-        return analyze_photo(photo, prefs, instruction, first_layer=first_layer, cancelled=cancelled, **options)
+        return analyze_photo(photo, prefs, instruction, first_layer=first_layer, cancelled=cancelled, **options, **images)
 
     answer = check(state, capture, analyze, args.output, args.roi,
-                   args.min_sharpness, before_ai, preview, bed_check=bed, cancelled=cancelled)
+                   args.min_sharpness, before_ai, preview, bed_check=bed, cancelled=cancelled, android=android)
     if used_reference:
         answer["model_reference"] = used_reference
     if answer["event"] == "inspection":
@@ -563,13 +579,18 @@ def photo_reference(output, report, prompt, *, allow_paused=False):
 
 
 def analyze_photo(photo, prefs, instruction, **options):
+    if options.get("android_jpeg") is not None:
+        instruction += ("\n実写の1枚目はプリンターの内蔵カメラ、2枚目はAndroidカメラです。"
+                        "同じ印刷工程を別の角度から撮影しています。両方の視点を使って上記の基準で判定してください。")
+        if options.get("reference"):
+            instruction += "3枚目は造形の参照図です。"
     if prefs.ai_provider == "openai":
         result = openai_inspection.inspect(photo, prefs.api_model, instruction, **options)
         return validate_verdict(result, first_layer=options.get("first_layer", False))
     return inspect_photo(photo, prefs.model, instruction, **options)
 
 
-def recheck_paused(report, pending, read_report, frames, args, prefs, cancelled, link):
+def recheck_paused(report, pending, read_report, frames, args, prefs, cancelled, link, *, android=None):
     reference_report, used_reference = None, None
 
     def still_paused(current):
@@ -594,14 +615,14 @@ def recheck_paused(report, pending, read_report, frames, args, prefs, cancelled,
             reference_report = {**report, **current}
         return skip
 
-    def analyze(photo):
+    def analyze(photo, **images):
         nonlocal used_reference
         instruction, options, used_reference = photo_reference(args.output, reference_report, RECHECK_PROMPT,
                                                                allow_paused=True)
-        return analyze_photo(photo, prefs, instruction, cancelled=cancelled, **options)
+        return analyze_photo(photo, prefs, instruction, cancelled=cancelled, **options, **images)
 
     answer = confirm(report) or check("PAUSE", frames, analyze, args.output, args.roi, args.min_sharpness,
-                                      before_ai=before_ai, paused_check=True, cancelled=cancelled)
+                                      before_ai=before_ai, paused_check=True, cancelled=cancelled, android=android)
     if used_reference:
         answer["model_reference"] = used_reference
     return answer
@@ -609,7 +630,7 @@ def recheck_paused(report, pending, read_report, frames, args, prefs, cancelled,
 
 def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=None, cancelled=lambda: False,
                  preview=None, frames=None, notification_settings=None, start_guard=None, printer_link=None,
-                 paused_frames=None, history=None, commit_lock=None):
+                 paused_frames=None, history=None, commit_lock=None, android=None):
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
     if not prefs.ai_enabled or prefs.builtin_camera_enabled is False:
         return {"time": stamp, "event": "cancelled"}
@@ -634,12 +655,15 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
     try:
         report = read_report()
         if pending:
-            result = recheck_paused(report, pending, read_report, paused_frames, args, prefs, cancelled, printer_link)
+            result = recheck_paused(report, pending, read_report, paused_frames, args, prefs, cancelled, printer_link,
+                                    android=android)
         else:
-            result = inspect_report(report, guard, read_report, frames, prefs, args, cancelled, preview, commit_lock)
+            result = inspect_report(report, guard, read_report, frames, prefs, args, cancelled, preview, commit_lock,
+                                    android=android)
         if not pending and result["event"] == "quality_skip" and prefs.blurry == "retry" and not cancelled():
             report = read_report()
-            result = inspect_report(report, guard, read_report, frames, prefs, args, cancelled, preview, commit_lock)
+            result = inspect_report(report, guard, read_report, frames, prefs, args, cancelled, preview, commit_lock,
+                                    android=android)
             result["retaken"] = True
     except (OSError, ValueError, EOFError, RuntimeError) as err:
         result = {"event": "printer_error", "error": str(err)}
@@ -770,10 +794,15 @@ def main():
     tls = printer_tls()
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     start_guard = PrintStart()
-    while True:
-        start = time.monotonic()
-        result = monitor_once(host, serial, code, tls, args, start_guard=start_guard)
-        if args.once:
-            return 1 if result["event"].endswith("_error") else 0
-        delay = 30 if result["event"] in ("startup_wait", "idle", "job_changed") or result.get("startup_check") else INTERVAL
-        time.sleep(max(0, delay - (time.monotonic() - start)))
+    android = android_camera.AndroidCamera(args.output, interface=os.getenv("A1_ANDROID_CAMERA_INTERFACE"))
+    threading.Thread(target=android.run, daemon=True).start()
+    try:
+        while True:
+            start = time.monotonic()
+            result = monitor_once(host, serial, code, tls, args, start_guard=start_guard, android=android)
+            if args.once:
+                return 1 if result["event"].endswith("_error") else 0
+            delay = 30 if result["event"] in ("startup_wait", "idle", "job_changed") or result.get("startup_check") else INTERVAL
+            time.sleep(max(0, delay - (time.monotonic() - start)))
+    finally:
+        android.close()
