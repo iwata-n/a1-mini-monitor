@@ -62,6 +62,24 @@ class SettingsTests(unittest.TestCase):
             request.inspection_event()
             request.reply.assert_called_once_with(200, {"verdict": "ok", "reason": "確認済み", "photo_url": path + "/photo",
                                                         "camera_views": ["builtin", "android"]})
+            android = name.replace(".jpg", "-android.jpg")
+            (directory / android).write_bytes(b"external jpeg")
+            record.update(camera_views=["builtin", "android"], android_photo=android)
+            log.write_text(json.dumps(record) + "\n")
+            request.reply.reset_mock()
+            request.inspection_event()
+            request.reply.assert_called_once_with(200, {
+                "verdict": "ok", "reason": "確認済み", "camera_views": ["builtin", "android"],
+                "photo_url": path + "/photo", "android_photo_url": path + "/android-photo",
+            })
+            request.reply.reset_mock()
+            request.path = path + "/android-photo"
+            request.inspection_event()
+            request.reply.assert_called_once_with(200, b"external jpeg", "image/jpeg")
+            (directory / android).unlink()
+            request.reply.reset_mock()
+            request.inspection_event()
+            request.reply.assert_called_once_with(404, {})
             request.reply.reset_mock()
             request.path = path + "/photo"
             request.inspection_event()
@@ -72,7 +90,7 @@ class SettingsTests(unittest.TestCase):
                 request.inspection_event()
                 request.reply.assert_called_once_with(404, {})
             request.reply.reset_mock()
-            request.path = path
+            request.path = path + "/android-photo"
             request.headers["Sec-Fetch-Site"] = "cross-site"
             request.inspection_event()
             request.reply.assert_called_once_with(403, {})
@@ -371,9 +389,10 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(fetch.call_count, 2)
                 self.assertEqual(ai_notify.call_count, 1)
                 self.assertEqual(session.watch.call_count, 1)
-                self.assertEqual(len(list(args.output.rglob("*.jpg"))), 1)
+                self.assertEqual(len(list(args.output.rglob("*.jpg"))), 2)
                 self.assertEqual(len((args.output / "checks.jsonl").read_text().splitlines()), 1)
                 self.assertEqual([event["kind"] for event in on["print_history"]], ["inspection_ok"])
+                self.assertEqual(on["print_history"][0]["camera_views"], ["builtin", "android"])
                 self.assertEqual(toggle(False)[0], 200)
                 session.wake_check.set()
                 time.sleep(0.1)

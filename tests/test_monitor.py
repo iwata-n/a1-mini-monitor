@@ -90,8 +90,12 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(notify.call_count, int(deposited))
                 if deposited:
                     self.assertEqual(notify.call_args.args[1].read_bytes(), self.clear)
+                    self.assertEqual((self.output / result["android_photo"]).read_bytes(), self.dark)
+                    self.assertEqual((self.output / result["photo"]).read_bytes(), self.clear)
+                else:
+                    self.assertNotIn("android_photo", result)
                 self.assertEqual(json.loads((self.output / "checks.jsonl").read_text().splitlines()[-1]), result)
-                self.assertEqual(len(list(self.output.glob("*.jpg"))), 1 + int(deposited))
+                self.assertEqual(len(list(self.output.glob("*.jpg"))), 1 + 2 * int(deposited))
 
     def test_inspection_ignores_failed_expired_and_previous_job_frames(self):
         args = SimpleNamespace(output=self.output, roi=monitor.DEFAULT_ROI, min_sharpness=75)
@@ -127,6 +131,7 @@ class MonitorTests(unittest.TestCase):
                     else:
                         self.assertEqual(result["event"], "inspection")
                         self.assertEqual(result["camera_views"], ["builtin"])
+                        self.assertNotIn("android_photo", result)
                         self.assertNotIn("android_jpeg", ai.call_args.kwargs)
                     self.assertEqual(get_frame.call_count, int(failure != "stale"))
 

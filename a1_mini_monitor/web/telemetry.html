@@ -93,7 +93,11 @@ main.monitor-dashboard{max-width:1160px;margin:0 auto;padding:clamp(12px,2vw,24p
 .inspection-dialog-head strong{display:block}
 .inspection-dialog-body{padding:16px;overflow-wrap:anywhere}
 .inspection-dialog-body p{white-space:pre-line}
-#inspectionPhoto{display:block;width:100%;max-height:50vh;object-fit:contain;border-radius:6px;margin-top:12px;background:#eff4f1}
+.inspection-photos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));gap:12px;margin-top:12px}
+.inspection-photos figure{margin:0;min-width:0}
+.inspection-photos figcaption{font-weight:600;margin-bottom:5px}
+.inspection-photos img{display:block;width:100%;max-height:50vh;object-fit:contain;border-radius:6px;background:#eff4f1}
+.event-views{font-size:.78rem;font-weight:400;white-space:nowrap}
 #inspectionMeta{margin-top:8px}
 @media(pointer:coarse){.event-history .event-open{min-height:44px}}
 #printerData .event-history p{margin-top:5px}
@@ -177,8 +181,7 @@ main.monitor-dashboard{max-width:1160px;margin:0 auto;padding:clamp(12px,2vw,24p
       <strong id="inspectionVerdict"></strong>
       <p id="inspectionReason"></p>
       <p id="inspectionAction" class="instrument-caption" hidden></p>
-      <a id="inspectionPhotoLink" target="_blank" rel="noopener noreferrer" hidden><img id="inspectionPhoto" alt="この判定に使用した写真"></a>
-      <p id="inspectionPhotoMissing" class="instrument-muted" hidden>判定写真を表示できません。</p>
+      <div id="inspectionPhotos" class="inspection-photos"></div>
       <p id="inspectionMeta" class="instrument-muted" hidden></p>
     </div>
   </div>
@@ -199,6 +202,9 @@ const renderPrinterTelemetry = (() => {
   const eventMarkers = {pause:{colour:'#a66522', dash:[5,3]}, resume:{colour:'#087766', dash:[2,3]},
     anomaly:{colour:'#a3352a', dash:[]}, recheck:{colour:'#6553a0', dash:[4,3]}};
   const markerKind = kind => kind.startsWith('recheck_') ? 'recheck' : kind;
+  const viewLabels = {builtin:'内蔵', android:'Android'};
+  const cameraViews = cameras => Object.keys(viewLabels).filter(view => cameras?.includes(view));
+  const viewNames = cameras => cameraViews(cameras).map(view => viewLabels[view]).join('・');
   const charts = [
     {panel:node('instrumentHeat'), canvas:node('tempTrace'), empty:node('traceEmpty'), unit:'°C', tick:'°',
      lines:[{key:'nozzle', label:'ノズル', colour:'#b44f16'}, {key:'bed', label:'ベッド', colour:'#00786e', dash:[5,3]}]},
@@ -206,6 +212,7 @@ const renderPrinterTelemetry = (() => {
      lines:[{key:'fan_percent', label:'造形冷却ファン出力', colour:'#5d52a4'}]}
   ];
   let instruments = null, printEvents = [], seconds = 3600, renderedEvents = '';
+  let openHistoryLink = location.hash === '#eventHistory';
   const detailKinds = new Set(['anomaly','inspection_ok','inspection_unclear','inspection_error','recheck_ok','recheck_suspect',
     'recheck_unclear','auto_resume','auto_resume_unconfirmed']);
   const dialog = node('inspectionDialog');
@@ -216,10 +223,31 @@ const renderPrinterTelemetry = (() => {
     if (button) button.focus();
     else if (!node('eventList').hidden) node('eventList').focus();
   });
-  node('inspectionPhoto').onerror = () => {
-    node('inspectionPhotoLink').hidden = true;
-    node('inspectionPhotoMissing').hidden = false;
-  };
+  function inspectionPhoto(view, url, expectedUrl) {
+    const figure = document.createElement('figure');
+    const caption = document.createElement('figcaption');
+    const label = viewLabels[view];
+    caption.textContent = label;
+    figure.append(caption);
+    const missing = document.createElement('p');
+    missing.className = 'instrument-muted';
+    missing.textContent = '表示できる判定写真がありません。';
+    if (url === expectedUrl) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const image = document.createElement('img');
+      image.alt = label + 'の判定写真';
+      image.onerror = () => link.replaceWith(missing);
+      image.src = url;
+      link.append(image);
+      figure.append(link);
+    } else {
+      figure.append(missing);
+    }
+    return figure;
+  }
   async function openInspection(event, path) {
     detailRequest?.abort();
     const request = new AbortController();
@@ -227,12 +255,11 @@ const renderPrinterTelemetry = (() => {
     detailPath = path;
     node('inspectionEventTitle').textContent = eventLabels[event.kind];
     node('inspectionEventTime').textContent = new Date(event.time * 1000).toLocaleString('ja-JP');
-    const status = node('inspectionLoad'), content = node('inspectionContent'), photoLink = node('inspectionPhotoLink');
+    const status = node('inspectionLoad'), content = node('inspectionContent'), photos = node('inspectionPhotos');
     status.textContent = '画像判定の詳細を読み込んでいます…';
     status.hidden = false;
     content.hidden = true;
-    photoLink.hidden = true;
-    node('inspectionPhoto').removeAttribute('src');
+    photos.replaceChildren();
     if (!dialog.open) dialog.showModal();
     try {
       const response = await fetch(path, {cache:'no-store', signal:request.signal});
@@ -248,17 +275,14 @@ const renderPrinterTelemetry = (() => {
       node('inspectionReason').textContent = detail.reason || detail.error || '判定理由の記録がありません。';
       node('inspectionAction').textContent = detail.action_status || '';
       node('inspectionAction').hidden = !detail.action_status;
-      const views = detail.camera_views?.includes('android') ? '内蔵・Android' :
-        detail.camera_views?.includes('builtin') ? '内蔵' : '';
-      const meta = [views, detail.model_reference, Number.isFinite(detail.frames) && '候補 ' + detail.frames + '枚',
+      const views = viewNames(detail.camera_views);
+      const meta = [views && '撮影視点 ' + views, detail.model_reference, Number.isFinite(detail.frames) && '候補 ' + detail.frames + '枚',
         Number.isFinite(detail.sharpness) && '鮮明度 ' + detail.sharpness, detail.retaken && '再撮影済み'].filter(Boolean);
       node('inspectionMeta').textContent = meta.join(' · ');
       node('inspectionMeta').hidden = !meta.length;
-      node('inspectionPhotoMissing').hidden = Boolean(detail.photo_url);
-      if (detail.photo_url === path + '/photo') {
-        photoLink.href = detail.photo_url;
-        node('inspectionPhoto').src = detail.photo_url;
-        photoLink.hidden = false;
+      photos.append(inspectionPhoto('builtin', detail.photo_url, path + '/photo'));
+      if (cameraViews(detail.camera_views).includes('android')) {
+        photos.append(inspectionPhoto('android', detail.android_photo_url, path + '/android-photo'));
       }
       content.hidden = false;
       status.hidden = true;
@@ -386,14 +410,21 @@ const renderPrinterTelemetry = (() => {
       label.textContent = eventLabels[event.kind];
       row.append(time);
       if (showDetails && (detailKinds.has(event.kind) || (event.kind === 'recheck_pending' && event.inspection))) {
+        const views = viewNames(event.camera_views);
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'event-open';
         button.setAttribute('aria-haspopup', 'dialog');
-        button.setAttribute('aria-label', label.textContent + ' ' + time.textContent + 'の詳細');
+        button.setAttribute('aria-label', [label.textContent, views, time.textContent + 'の詳細'].filter(Boolean).join(' '));
         const path = '/inspection-events/' + event.time + '/' + event.kind + (event.inspection ? '/' + event.inspection : '');
         button.dataset.path = path;
         button.append(label);
+        if (views) {
+          const cameras = document.createElement('span');
+          cameras.className = 'event-views';
+          cameras.textContent = views;
+          label.append(' ', cameras);
+        }
         button.onclick = () => openInspection(event, path);
         row.append(button);
       } else {
@@ -508,6 +539,10 @@ const renderPrinterTelemetry = (() => {
     drawCharts();
     node('eventHistory').hidden = !hasHistory;
     renderEvents();
+    if (openHistoryLink && hasHistory) {
+      openHistoryLink = false;
+      requestAnimationFrame(() => node('eventHistory').scrollIntoView());
+    }
     renderFeeder(data?.feeder);
     const stats = [['speedReading','speed_percent','%'],['signalReading','wifi_dbm',' dBm']];
     node('instrumentStats').hidden = !stats.some(([,key]) => data && key in data);
