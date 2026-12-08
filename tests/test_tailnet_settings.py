@@ -66,7 +66,8 @@ class TailnetSettingsTests(unittest.TestCase):
                     "subtask_name": "private-name", "gcode_file": "private-path", "internal_id": "private-id"}
         events = [{"time": 1796455701, "kind": "anomaly", "layer": 8, "total": 20}]
         response.read.return_value = json.dumps({"print_progress": progress,
-                                                  "print_history": [{**events[0], "inspection": "private-photo"}],
+                                                  "print_history": [{**events[0], "inspection": "private-photo",
+                                                                     "camera_views": ["builtin", "android"]}],
                                                   "preferences": {"minutes": 5, "ai_enabled": False,
                                                                   "builtin_camera_enabled": True, "host": "private-host"}}).encode()
         with patch("a1_mini_monitor.tailnet_viewer.http.client.HTTPConnection") as connection:
@@ -118,7 +119,8 @@ class TailnetSettingsTests(unittest.TestCase):
 
     def test_stored_photos_are_owner_only(self):
         for path in ("/anomalies", "/anomalies/20261125-120000-123456.jpg",
-                     "/inspection-events/1796455701/anomaly", "/inspection-events/1796455701/anomaly/photo"):
+                     "/inspection-events/1796455701/anomaly", "/inspection-events/1796455701/anomaly/photo",
+                     "/inspection-events/1796455701/anomaly/android-photo"):
             owner = self.request(path)
             owner.do_GET()
             owner.forward_setting.assert_called_once_with(path)

@@ -418,6 +418,8 @@ def check(state, frames, analyze, output, roi, threshold, before_ai=None, previe
     if result.get("event") == "analysis_error":
         return {**result, "photo": photo.name, **details}
     details["camera_views"] = ["builtin", "android"] if android_jpeg is not None else ["builtin"]
+    if android_jpeg is not None:
+        details["_android_jpeg"] = android_jpeg
     return {"event": "inspection", "photo": photo.name, **result, **details}
 
 
@@ -667,6 +669,7 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
             result["retaken"] = True
     except (OSError, ValueError, EOFError, RuntimeError) as err:
         result = {"event": "printer_error", "error": str(err)}
+    android_jpeg = result.pop("_android_jpeg", None)
     record = {"time": stamp, **result}
     if pending:
         record["recheck"] = True
@@ -743,6 +746,18 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
             except OSError:
                 # The original JPEG is still available through the inspection log.
                 pass
+        if record["event"] == "inspection" and android_jpeg is not None:
+            relative = anomalies.android_photo_path(record["photo"])
+            path = args.output / relative
+            tmp = path.with_suffix(".tmp")
+            try:
+                tmp.write_bytes(android_jpeg)
+                tmp.replace(path)
+            except OSError:
+                with suppress(OSError):
+                    tmp.unlink(missing_ok=True)
+            else:
+                record["android_photo"] = relative.as_posix()
         line = json.dumps(record, ensure_ascii=False)
         with (args.output / "checks.jsonl").open("a") as log:
             print(line, file=log)
