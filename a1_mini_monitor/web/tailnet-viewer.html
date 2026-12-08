@@ -7,7 +7,12 @@ main{max-width:54rem;margin:auto;padding:1.5rem 1rem}header{display:flex;justify
 h1{font-size:1.55rem}h2{font-size:1.1rem;margin:0 0 .6rem}section{background:white;padding:1rem 1.25rem;margin:1rem 0;border:1px solid #d6e3da;border-radius:.6rem}
 img{width:100%;height:auto;border-radius:.3rem}p{margin:.4rem 0}small{color:#4e6658}
 </style><header class="guest-header"><strong>A1 mini</strong><span id="phase" role="status">接続中</span></header>
-<main class="monitor-dashboard"><section class="camera-card"><div class="camera-head"><h1>ライブカメラ</h1></div><img id="camera" alt="A1 miniのライブ映像" hidden><div class="instrument-jump"><p id="cameraStatus"></p><a href="#printerData">本体データへ ↓</a></div></section>
+<main class="monitor-dashboard"><section class="camera-card"><div class="camera-head"><h1>ライブカメラ</h1></div>
+<div class="camera-views">
+<div class="preview"><h2>A1 mini（内蔵）</h2><img id="camera" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
+<!--android-camera-->
+</div>
+<div class="instrument-jump"><a href="#printerData">本体データへ ↓</a></div></section>
 <div class="job-rail"><section class="job-card" aria-label="印刷状況"></section>
 <section class="inspection-card"><h2>造形チェック</h2><p id="verdict" role="status"></p><details id="inspectionDetail" hidden><summary>確認の詳細</summary><p id="reason"></p><p id="progress"></p></details><small id="timing"></small></section></div>
 <!--printer-telemetry-->

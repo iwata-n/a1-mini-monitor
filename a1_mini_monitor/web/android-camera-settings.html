@@ -1,0 +1,10 @@
+<section id="android-camera"><h2>Androidカメラ</h2>
+<form id="androidCameraSettings">
+<label for="androidCameraUrl">LANのJPEG取得URL</label>
+<input id="androidCameraUrl" type="url" maxlength="50" placeholder="http://192.168.0.20:8080/snapshot" aria-describedby="androidCameraHint" autocomplete="off" spellcheck="false" disabled>
+<p id="androidCameraHint">LensCastのHTTP接続先に /snapshot を付けます。空欄を保存すると接続先を解除します。</p>
+<button id="saveAndroidCamera" disabled>Androidカメラ設定を保存</button>
+<p id="androidCameraSettingsStatus" role="status"></p>
+</form>
+<script src="/android-camera.js" defer></script>
+</section>

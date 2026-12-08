@@ -1,7 +1,11 @@
 <main class="monitor-dashboard"><section class="camera-card">
 <div class="camera-head"><h1>ライブカメラ</h1><button type="button" id="stop" hidden>監視を停止</button><a class="start-link" id="configure" href="/settings" hidden>監視を開始</a></div>
 <p id="message" role="alert" hidden></p>
-<div class="preview" id="preview"><img id="cameraImage" alt="A1 miniのライブ映像" hidden><div class="instrument-jump"><p id="cameraStatus" role="status">接続中…</p><a href="#printerData">本体データへ ↓</a></div></div>
+<div class="camera-views">
+<div class="preview" id="preview"><h2>A1 mini（内蔵）</h2><img id="cameraImage" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
+<!--android-camera-->
+</div>
+<div class="instrument-jump"><a href="#printerData">本体データへ ↓</a></div>
 <details id="modelPanel" hidden><summary>造形の参照図 <span id="modelState"></span></summary><p id="modelCaption"></p>
 <img id="modelDiagram" alt="現在の印刷に対応する予定押出経路" hidden>
 <p id="modelLegend" hidden>灰色は前層まで、緑は現在層の予定経路です。</p></details></section>
