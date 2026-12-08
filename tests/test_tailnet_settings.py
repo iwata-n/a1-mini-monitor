@@ -31,7 +31,7 @@ class TailnetSettingsTests(unittest.TestCase):
         return req
 
     def test_owner_same_origin_actions(self):
-        for path in ("/slack-events", "/ai-detection"):
+        for path in ("/slack-events", "/slack-delivery", "/ai-detection", "/ai-settings"):
             r = self.request(path)
             r.do_POST()
             r.forward_setting.assert_called_once_with(path, b"{}")
@@ -40,6 +40,11 @@ class TailnetSettingsTests(unittest.TestCase):
             guest.do_POST()
             guest.forward_setting.assert_not_called()
             self.assertEqual(guest.reply.call_args.args[0], 403)
+            other_origin = self.request(path)
+            other_origin.headers.replace_header("Origin", "https://other.example")
+            other_origin.do_POST()
+            other_origin.forward_setting.assert_not_called()
+            self.assertEqual(other_origin.reply.call_args.args[0], 403)
         for path in ("/", "/settings", "/slack-bot", "/reference", "/reference/current"):
             r = self.request(path)
             r.do_GET()
