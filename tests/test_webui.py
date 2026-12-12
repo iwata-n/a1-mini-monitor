@@ -62,6 +62,24 @@ class SettingsTests(unittest.TestCase):
             request.inspection_event()
             request.reply.assert_called_once_with(200, {"verdict": "ok", "reason": "確認済み", "photo_url": path + "/photo",
                                                         "camera_views": ["builtin", "android"]})
+            android = name.replace(".jpg", "-android.jpg")
+            (directory / android).write_bytes(b"external jpeg")
+            record.update(camera_views=["builtin", "android"], android_photo=android)
+            log.write_text(json.dumps(record) + "\n")
+            request.reply.reset_mock()
+            request.inspection_event()
+            request.reply.assert_called_once_with(200, {
+                "verdict": "ok", "reason": "確認済み", "camera_views": ["builtin", "android"],
+                "photo_url": path + "/photo", "android_photo_url": path + "/android-photo",
+            })
+            request.reply.reset_mock()
+            request.path = path + "/android-photo"
+            request.inspection_event()
+            request.reply.assert_called_once_with(200, b"external jpeg", "image/jpeg")
+            (directory / android).unlink()
+            request.reply.reset_mock()
+            request.inspection_event()
+            request.reply.assert_called_once_with(404, {})
             request.reply.reset_mock()
             request.path = path + "/photo"
             request.inspection_event()
@@ -72,7 +90,7 @@ class SettingsTests(unittest.TestCase):
                 request.inspection_event()
                 request.reply.assert_called_once_with(404, {})
             request.reply.reset_mock()
-            request.path = path
+            request.path = path + "/android-photo"
             request.headers["Sec-Fetch-Site"] = "cross-site"
             request.inspection_event()
             request.reply.assert_called_once_with(403, {})
@@ -199,6 +217,62 @@ class SettingsTests(unittest.TestCase):
             restored.start(dict(host="192.0.2.1", serial="DEMO", code=""), automatic=True)
             self.assertEqual(restored.snapshot()["phase"], "stopped")
 
+    def test_independent_settings_are_reused_by_connection_only_start(self):
+        args = SimpleNamespace(output=Path(self.enterContext(tempfile.TemporaryDirectory())))
+        resolve_api_key = self.enterContext(patch("a1_mini_monitor.session.api_key"))
+        resolve_webhook = self.enterContext(patch("a1_mini_monitor.session.slack_url"))
+        ran = threading.Event()
+        check = Mock(side_effect=lambda *args, **kwargs: ran.set() or {"event": "idle"})
+        session = MonitorSession(args, check, Mock(), Mock(), 600)
+        session.update_ai_settings({"ai_provider": "openai", "api_model": "example-model",
+                                    "api_key": "sk-fixture00", "minutes": 15})
+        session.update_slack_delivery({"slack_transport": "webhook", "cool_bed_c": 38,
+                                       "webhook": "test-webhook", "serial": "DEMO"})
+        resolve_api_key.assert_called_once_with("sk-fixture00")
+        resolve_webhook.assert_called_once_with("DEMO", "test-webhook")
+        self.assertFalse(session.enabled)
+        with self.assertRaisesRegex(ValueError, "プリンター設定"):
+            session.update_notifications(["cool"])
+        for secret in ("sk-fixture00", "test-webhook"):
+            self.assertNotIn(secret, session.settings_path.read_text())
+            self.assertNotIn(secret, json.dumps(session.snapshot()))
+
+        restored = MonitorSession(args, check, Mock(), Mock(), 600)
+        fields = dict(host="192.0.2.1", serial="DEMO", code="test")
+        restored.start(fields)
+        self.addCleanup(restored.stop, remember=False)
+        self.assertTrue(ran.wait(2))
+        self.assertEqual(restored.prefs, session.prefs)
+        resolve_api_key.assert_called_with("")
+        restored.update_notifications(["cool"])
+        resolve_webhook.assert_called_with("DEMO", "")
+        for update in (restored.update_ai_settings, restored.update_slack_delivery):
+            with self.assertRaisesRegex(RuntimeError, "監視を停止"):
+                update({})
+        self.assertEqual(restored.prefs.notifications, ("cool",))
+        self.assertEqual(restored.prefs.api_model, "example-model")
+        self.assertEqual(restored.prefs.cool_bed_c, 38)
+
+    def test_connection_only_start_skips_openai_key_when_ai_is_disabled(self):
+        args = SimpleNamespace(output=Path(self.enterContext(tempfile.TemporaryDirectory())))
+        (args.output / "printer.json").write_text(json.dumps({
+            "host": "192.0.2.1", "serial": "DEMO", "enabled": False,
+            "preferences": {"ai_provider": "openai", "ai_enabled": False},
+        }))
+        resolve_api_key = self.enterContext(patch("a1_mini_monitor.session.api_key"))
+        check, login = Mock(), Mock()
+        session = MonitorSession(args, check, Mock(), login, 600)
+        session.start(dict(host="192.0.2.1", serial="DEMO", code="test"))
+        self.addCleanup(session.stop, remember=False)
+        deadline = time.monotonic() + 2
+        while session.snapshot()["phase"] == "checking" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(session.snapshot()["phase"], "waiting")
+        self.assertFalse(session.prefs.ai_enabled)
+        resolve_api_key.assert_not_called()
+        check.assert_not_called()
+        login.assert_not_called()
+
     def test_notifications_migrate_and_save_without_changing_monitor_state(self):
         with tempfile.TemporaryDirectory() as folder:
             args = SimpleNamespace(output=Path(folder))
@@ -283,7 +357,7 @@ class SettingsTests(unittest.TestCase):
                 patch("a1_mini_monitor.monitor.openai_inspection.inspect", side_effect=infer), \
                 patch.object(android_camera, "fetch_frame", side_effect=lambda *a, **kw: external[job["task_id"]]) as fetch, \
                 patch.object(android_camera, "FRAME_INTERVAL", 0.01), \
-                patch("a1_mini_monitor.webui.api_key"), \
+                patch("a1_mini_monitor.session.api_key"), \
                 patch("a1_mini_monitor.monitor.deliver_bot", side_effect=notify) as ai_notify, \
                 patch("a1_mini_monitor.print_events.deliver_bot", return_value="link") as event_notify, \
                 ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -323,7 +397,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertTrue(before["preferences"]["ai_enabled"])
                 self.assertIsNone(before["preferences"]["builtin_camera_enabled"])
                 self.assertEqual(toggle("false")[0], 400)
-                with patch("a1_mini_monitor.webui.os.replace", side_effect=OSError("save failed")):
+                with patch("a1_mini_monitor.private_files.os.replace", side_effect=OSError("save failed")):
                     self.assertEqual(toggle(False)[0], 500)
                 self.assertTrue(request("/status")[1]["preferences"]["ai_enabled"])
                 self.assertTrue(json.loads(session.settings_path.read_text())["preferences"]["ai_enabled"])
@@ -371,9 +445,10 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(fetch.call_count, 2)
                 self.assertEqual(ai_notify.call_count, 1)
                 self.assertEqual(session.watch.call_count, 1)
-                self.assertEqual(len(list(args.output.rglob("*.jpg"))), 1)
+                self.assertEqual(len(list(args.output.rglob("*.jpg"))), 2)
                 self.assertEqual(len((args.output / "checks.jsonl").read_text().splitlines()), 1)
                 self.assertEqual([event["kind"] for event in on["print_history"]], ["inspection_ok"])
+                self.assertEqual(on["print_history"][0]["camera_views"], ["builtin", "android"])
                 self.assertEqual(toggle(False)[0], 200)
                 session.wake_check.set()
                 time.sleep(0.1)

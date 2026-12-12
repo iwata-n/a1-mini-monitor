@@ -1,34 +1,58 @@
+<link rel="stylesheet" href="/settings.css">
 <main class="settings-page"><h1>設定</h1>
-<p id="message" role="alert" hidden></p>
-<section id="locked" hidden><h2>プリンター・監視設定</h2><div class="details">接続先と画像判定の設定を変更するには、監視を停止してください。
-<button id="stop" type="button">監視を停止して編集</button></div></section>
-<form id="settings">
-<section id="connection" hidden><div class="formhead"><h2>プリンター接続</h2><button class="search" type="button" id="scan">LAN内を検索</button></div>
+<nav class="settings-nav" aria-label="設定の項目">
+<a href="#monitoring">プリンター接続</a><a href="#android-camera">Androidカメラ</a>
+<a href="#ai">AI異常検知</a><a href="#notifications">Slack通知</a><a href="#reference">参照3MF</a>
+</nav><div class="settings-content">
+<section id="monitoring"><div class="formhead"><h2>プリンター接続</h2><button class="search" type="button" id="scan" hidden>LAN内を検索</button></div>
+<div id="locked" class="details" hidden>接続先を変更するには、監視を停止してください。
+<button id="stop" type="button">監視を停止して編集</button></div>
+<form id="connection" hidden>
 <div class="details">
 <div id="discovery" hidden><span id="scanStatus" role="status"></span><div id="choices"></div></div>
 <label for="host">IPアドレス</label><input id="host" required maxlength="64" spellcheck="false" autocomplete="off">
 <label for="serial">シリアル番号</label><input id="serial" required maxlength="64" pattern="[A-Za-z0-9]+" spellcheck="false" autocomplete="off">
 <label for="code">LANアクセスコード</label><input id="code" type="password" placeholder="保存済みの場合は空欄" aria-describedby="codeHint" maxlength="32" autocomplete="off">
-<p id="codeHint">入力したコードは、このMacのキーチェーンにプリンターごとに保存します。</p>
-<fieldset><legend>監視設定</legend>
+<p id="codeHint">入力したコードは、監視サーバーの認証情報ストアにプリンターごとに保存します。</p>
+<button id="start" disabled>監視を開始</button>
+</div></form>
+<p id="message" role="alert" hidden></p></section>
+<section id="ai"><h2>AI異常検知</h2>
+<p id="aiSummary" class="note"></p>
+<p id="aiLocked" hidden>画像判定の設定を変更するには、<a href="#monitoring">監視を停止</a>してください。</p>
+<details id="aiSettings" hidden><summary>画像判定と監視間隔</summary>
+<form id="aiForm" class="details">
 <div class="settingpair"><div><label for="minutes">監視間隔（分）</label><input id="minutes" type="number" min="1" max="1440" value="10" required></div>
 <div><label for="provider">画像判定の方式</label><select id="provider"><option value="codex">ChatGPTログイン（Codex）</option><option value="openai">OpenAI APIキー</option></select></div></div>
 <div id="codexSettings"><label for="model">Codexモデル</label><input id="model" list="models" maxlength="96" placeholder="Codexの既定モデル" autocomplete="off"><datalist id="models"></datalist></div>
 <div id="apiSettings" hidden><label for="apiModel">OpenAI APIモデル</label><input id="apiModel" maxlength="160" placeholder="gpt-4.1-mini" autocomplete="off" spellcheck="false">
 <label for="apiKey">OpenAI APIキー</label><input id="apiKey" type="password" maxlength="503" placeholder="保存済みの場合は空欄" aria-describedby="apiHint" autocomplete="off" spellcheck="false">
-<p id="apiHint">監視開始時にこのMacのキーチェーンに保存します。画像判定にはOpenAI APIの利用枠を使います。</p></div>
+<p id="apiHint">監視サーバーの認証情報ストアに保存します。画像判定にはOpenAI APIの利用枠を使います。</p></div>
 <label for="blurry">鮮明な写真がないとき</label><select id="blurry"><option value="wait">10分後に再判定</option><option value="retry">すぐに1回撮り直す</option></select>
 <label for="anomaly">異常の疑いを検知したとき</label><select id="anomaly"><option value="continue">印刷を続行</option><option value="pause">一時停止し、10分ごとに再確認</option><option value="stop">印刷を停止（キャンセル）</option></select>
-<p>一時停止を選ぶと、同じジョブの再確認で異常の兆候が見えなくなった場合に自動で再開します。</p></fieldset>
-</div></section>
+<p>一時停止を選ぶと、同じジョブの再確認で異常の兆候が見えなくなった場合に自動で再開します。</p>
+<button id="saveAi">画像判定の設定を保存</button><p id="aiResult" role="status"></p>
+</form></details></section>
 <section id="notifications"><h2>Slack通知</h2><div class="details">
 <fieldset id="eventFields" disabled><legend>通知するイベント</legend><!--notification-options-->
-<button id="saveEvents" type="button">通知設定を保存</button></fieldset><p id="eventResult" role="status"></p>
-<div id="deliverySettings" hidden>
+<button id="saveEvents" type="button">通知設定を保存</button></fieldset><p id="eventResult" role="status"></p></div>
+<form id="deliverySettings" class="details" hidden>
+<fieldset><legend>投稿方法と冷却通知</legend>
 <div id="coolSetting" hidden><label for="coolBed">ベッド冷却の通知温度（°C）</label><input id="coolBed" type="number" min="20" max="50" value="35" required></div>
 <div id="delivery" hidden><label for="transport">Slackの投稿方法</label><select id="transport"><option value="bot">Slack Bot · 設定したチャンネル（写真付き）</option><option value="webhook">Incoming Webhook（本文のみ）</option></select></div>
-<div id="slackTarget" hidden><label for="webhook">Incoming Webhook URL</label><input id="webhook" type="password" autocomplete="off" placeholder="保存済みの場合は空欄"></div></div></div></section>
-<button id="start" hidden disabled>監視を開始</button></form>
+<div id="slackTarget" hidden><label for="webhook">Incoming Webhook URL</label><input id="webhook" type="password" autocomplete="off" placeholder="保存済みの場合は空欄">
+<p>URLは<a href="#serial">プリンター接続のシリアル番号</a>に紐づけて保存します。</p></div>
+<button id="saveDelivery">投稿方法と通知温度を保存</button></fieldset><p id="deliveryResult" role="status"></p></form>
+<details id="bot"><summary>Slack Botの設定とテスト投稿</summary><ol>
+<li><a href="https://api.slack.com/apps?new_app=1&amp;manifest_json=%7B%22display_information%22%3A%20%7B%22name%22%3A%20%22A1%20mini%20%E9%80%A0%E5%BD%A2%E7%9B%A3%E8%A6%96%22%7D%2C%20%22features%22%3A%20%7B%22bot_user%22%3A%20%7B%22display_name%22%3A%20%22A1%20mini%20%E9%80%A0%E5%BD%A2%E7%9B%A3%E8%A6%96%22%2C%20%22always_online%22%3A%20false%7D%7D%2C%20%22oauth_config%22%3A%20%7B%22scopes%22%3A%20%7B%22bot%22%3A%20%5B%22chat%3Awrite%22%2C%20%22files%3Awrite%22%5D%7D%7D%7D" target="_blank" rel="noopener noreferrer">造形監視BotをSlackで作成</a>し、通知を送るワークスペースにインストールします。既存のBotを使う場合は、Bot権限に <code>chat:write</code> と <code>files:write</code> が必要です。</li>
+<li>Slackの投稿先チャンネルを開き、「インテグレーション」からこのアプリを追加します。</li>
+<li>アプリの「OAuth &amp; Permissions」から Bot User OAuth Token をコピーして下に入力します。</li></ol>
+<form id="botForm"><label for="token">Bot User OAuth Token</label><input type="password" id="token" required placeholder="xoxb-…" autocomplete="off" spellcheck="false"><button>Botを確認して保存</button></form>
+<p>トークンは監視サーバーの認証情報ストアに保存します。設定は次回の通知から有効です。</p><p id="status" role="status"></p>
+<div class="details">
+<button id="testPost" type="button">設定したチャンネルにテスト投稿</button>
+<p id="testStatus" role="status"></p>
+<a id="testLink" hidden target="_blank" rel="noopener noreferrer">Slackでテスト投稿を開く</a></div></details></section>
 <section id="reference"><h2>造形の参照3MF</h2>
 <form id="referenceForm">
 <p>印刷中はプリンターのG-codeを自動取得します。特定できないジョブには、ここで3MFを登録できます。</p>
@@ -38,199 +62,6 @@
 <label for="referencePlate">印刷するプレート番号</label><input id="referencePlate" type="number" min="1" max="256" value="1" required>
 <p>スライス済み3MFでは撮影時の層の押出経路を、プロジェクト3MFでは完成予定の配置を参照します。</p>
 <button id="referenceSave">解析して登録</button><button type="button" id="referenceClear" class="search" hidden>参照を解除</button>
-<p id="referenceMessage" role="status"></p></form></section>
-<section id="bot"><h2>Slack Botの設定</h2><ol>
-<li><a href="https://api.slack.com/apps?new_app=1&amp;manifest_json=%7B%22display_information%22%3A%20%7B%22name%22%3A%20%22A1%20mini%20%E9%80%A0%E5%BD%A2%E7%9B%A3%E8%A6%96%22%7D%2C%20%22features%22%3A%20%7B%22bot_user%22%3A%20%7B%22display_name%22%3A%20%22A1%20mini%20%E9%80%A0%E5%BD%A2%E7%9B%A3%E8%A6%96%22%2C%20%22always_online%22%3A%20false%7D%7D%2C%20%22oauth_config%22%3A%20%7B%22scopes%22%3A%20%7B%22bot%22%3A%20%5B%22chat%3Awrite%22%2C%20%22files%3Awrite%22%5D%7D%7D%7D" target="_blank" rel="noopener noreferrer">造形監視BotをSlackで作成</a>し、通知を送るワークスペースにインストールします。既存のBotを使う場合は、Bot権限に <code>chat:write</code> と <code>files:write</code> が必要です。</li>
-<li>Slackの投稿先チャンネルを開き、「インテグレーション」からこのアプリを追加します。</li>
-<li>アプリの「OAuth &amp; Permissions」から Bot User OAuth Token をコピーして下に入力します。</li></ol>
-<form id="botForm"><label for="token">Bot User OAuth Token</label><input type="password" id="token" required placeholder="xoxb-…" autocomplete="off" spellcheck="false"><button>Botを確認して保存</button></form>
-<p>トークンはこのMacのキーチェーンに保存します。設定は次回の通知から有効です。</p><p id="status" role="status"></p>
-<div class="details">
-<button id="testPost" type="button">設定したチャンネル にテスト投稿</button>
-<p id="testStatus" role="status"></p>
-<a id="testLink" hidden target="_blank" rel="noopener noreferrer">Slackでテスト投稿を開く</a></div></section></main>
-<script>
-function showReference(info) {
-  el('referenceInfo').textContent = info ? [info.job, 'プレート' + info.plate,
-    info.layers ? info.layers + '層の造形経路' : '完成予定の配置',
-    info.objects ? info.objects + '個' : ''].filter(Boolean).join(' · ') : '参照3MFは未登録です。';
-  el('referenceClear').hidden = !info;
-}
-async function referenceRequest(path, options) {
-  const response = await fetch(path, options);
-  const data = await response.json();
-  if (!response.ok) throw Error(data.error || '参照3MFを更新できませんでした。');
-  showReference(data.reference);
-}
-let defaultJob = '';
-el('referenceFile').onchange = () => {
-  const file = el('referenceFile').files[0];
-  if (file) {
-    const name = file.name.replace(/(?:\.gcode)?\.3mf$/i, '');
-    if (!el('referenceJob').value || el('referenceJob').value === defaultJob) el('referenceJob').value = name;
-    defaultJob = name;
-  }
-};
-async function updateReference(clear) {
-  const message = el('referenceMessage');
-  el('referenceSave').disabled = el('referenceClear').disabled = true;
-  try {
-    if (clear) {
-      await referenceRequest('/reference/clear', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
-      message.textContent = '参照を解除しました。';
-    } else {
-      const file = el('referenceFile').files[0];
-      if (file.size > 96 * 1024 * 1024) throw Error('3MFは96 MiBまでです。');
-      message.textContent = 'プレートを解析中…';
-      await referenceRequest('/reference', {method:'POST', headers:{'Content-Type':'application/octet-stream',
-        'X-Reference-Plate':el('referencePlate').value, 'X-Reference-Job':encodeURIComponent(el('referenceJob').value.trim())}, body:file});
-      message.textContent = '登録しました。該当するジョブの次の判定から使用します。';
-    }
-  } catch (err) { message.textContent = err.message; }
-  finally { el('referenceSave').disabled = el('referenceClear').disabled = false; }
-}
-el('referenceForm').onsubmit = e => { e.preventDefault(); updateReference(false); };
-el('referenceClear').onclick = () => updateReference(true);
-referenceRequest('/reference').catch(() => { el('referenceInfo').textContent = '登録状況を確認できません。'; });
-let initialized = false, wasActive = false;
-let searching = false, autoSearched = false;
-async function scan() {
-  if (searching) return;
-  searching = true; el('scan').disabled = true;
-  el('discovery').hidden = false; el('choices').replaceChildren();
-  el('scanStatus').textContent = 'LAN内のBambuプリンターを検索中…';
-  try {
-    const res = await fetch('/discover',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    const data = await res.json();
-    if (wasActive) return;
-    if (!res.ok) throw Error(data.error || 'LAN検索に失敗しました。');
-    el('scanStatus').textContent = data.printers.length ? '使用するプリンターを選択してください。' : '候補が見つかりません。再検索するか、手動で入力してください。';
-    for (const printer of data.printers) {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'candidate';
-      b.textContent = [printer.model, printer.name, printer.host, printer.serial].filter(Boolean).join(' · ');
-      b.onclick = () => {
-        if (el('host').disabled) return;
-        el('host').value = printer.host; el('serial').value = printer.serial;
-        el('code').value = ''; el('code').focus();
-        el('choices').replaceChildren();
-        el('scanStatus').textContent = (printer.name || printer.model || printer.host) + ' を選択しました。';
-      };
-      el('choices').append(b);
-    }
-  } catch(e) {el('scanStatus').textContent = e.message;}
-  finally {searching = false; el('scan').disabled = false;}
-}
-el('scan').onclick = scan;
-const eventBoxes = Array.from(document.querySelectorAll('input[name="notification"]'));
-function selectedEvents() { return eventBoxes.filter(box => box.checked).map(box => box.value); }
-function toggleSlack() {
-  const selected = selectedEvents();
-  const enabled = selected.length > 0;
-  el('coolSetting').hidden = !selected.includes('cool');
-  el('delivery').hidden = !enabled;
-  el('slackTarget').hidden = !enabled || el('transport').value !== 'webhook';
-}
-el('transport').onchange = toggleSlack;
-eventBoxes.forEach(box => box.onchange = toggleSlack);
-function toggleProvider() {
-  const api = el('provider').value === 'openai';
-  el('apiSettings').hidden = !api;
-  el('codexSettings').hidden = api;
-  if (!api) el('apiKey').value = '';
-}
-el('provider').onchange = toggleProvider;
-function render(s) {
-  showPhase(s);
-  const active = s.phase !== 'stopped', p = s.preferences;
-  el('locked').hidden = !active;
-  el('connection').hidden = el('deliverySettings').hidden = active;
-  el('start').hidden = active;
-  el('start').disabled = busy;
-  el('stop').disabled = busy || s.phase === 'stopping';
-  if (!initialized || active !== wasActive) {
-    for (const box of eventBoxes) box.checked = p.notifications.includes(box.value);
-    el('eventFields').disabled = false;
-    toggleSlack();
-  }
-  if (!active && (!initialized || wasActive)) {
-    el('host').value = s.host; el('serial').value = s.serial;
-    for (const id of ['minutes','model','blurry','anomaly']) el(id).value = p[id];
-    el('models').replaceChildren(...(s.models || []).map(name => new Option(name, name)));
-    el('provider').value = p.ai_provider || 'codex';
-    el('apiModel').value = p.api_model || '';
-    toggleProvider();
-    el('transport').value = p.slack_transport || 'bot';
-    el('coolBed').value = p.cool_bed_c ?? 35;
-    toggleSlack();
-  }
-  if (active && !wasActive) {
-    for (const id of ['host','serial','code','webhook','apiKey']) el(id).value = '';
-    el('choices').replaceChildren(); el('scanStatus').textContent = '';
-  }
-  initialized = true; wasActive = active;
-  if (active) el('discovery').hidden = true;
-  if (!autoSearched && !active) { autoSearched = true; scan(); }
-}
-el('settings').addEventListener('submit', e => {
-  e.preventDefault();
-  if (!el('start').hidden) action('/start',{host:el('host').value.trim(),serial:el('serial').value.trim(),code:el('code').value,webhook:el('webhook').value.trim(),
-    api_key:el('provider').value === 'openai' ? el('apiKey').value.trim() : '',
-    preferences:{ai_provider:el('provider').value,api_model:el('apiModel').value.trim() || undefined,
-                 minutes:Number(el('minutes').value),model:el('model').value.trim(),blurry:el('blurry').value,
-                 anomaly:el('anomaly').value,slack_transport:el('transport').value,notifications:selectedEvents(),cool_bed_c:Number(el('coolBed').value)}});
-});
-el('stop').onclick = () => action('/stop',{});
-const eventFields = el('eventFields'), eventResult = el('eventResult');
-el('saveEvents').onclick = async () => {
-  eventFields.disabled = true;
-  try {
-    const notifications = selectedEvents();
-    const response = await fetch('/slack-events', {method:'POST', headers:{'Content-Type':'application/json'},
-                                  body:JSON.stringify({notifications})});
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || '保存できませんでした。');
-    eventResult.textContent = '通知設定を保存しました。次のイベントから適用します。';
-  } catch (err) { eventResult.textContent = err.message; }
-  finally { eventFields.disabled = false; }
-};
-const form=document.getElementById('botForm'), token=document.getElementById('token'), statusText=document.getElementById('status');
-const testPost = document.getElementById('testPost');
-const testStatus = document.getElementById('testStatus');
-const testLink = document.getElementById('testLink');
-testPost.onclick = async () => {
-  if (token.value.trim()) {
-    testStatus.textContent = '入力したトークンを先に保存してください。';
-    return;
-  }
-  testPost.disabled = true;
-  testLink.hidden = true;
-  testStatus.textContent = '保存済みのBotから送信しています…';
-  try {
-    const response = await fetch('/slack-bot/test', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
-    });
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || '投稿結果を確認できませんでした。');
-    testLink.href = data.permalink;
-    testLink.hidden = false;
-    testStatus.textContent = '設定したチャンネル にテストメッセージを投稿しました。';
-  } catch (err) {
-    testStatus.textContent = err.message;
-  } finally {
-    testPost.disabled = false;
-  }
-};
-form.onsubmit=async e=>{
-  e.preventDefault();
-  const btn=form.querySelector('button');btn.disabled=true;
-  statusText.textContent='SlackでBotを確認しています…';
-  try{
-    const res=await fetch('/slack-bot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token.value.trim()})});
-    const data=await res.json();
-    if(!res.ok) throw Error(data.error||'保存できませんでした。');
-    token.value='';statusText.textContent=data.bot+' のBotトークンを保存しました。';
-  }catch(err){statusText.textContent=err.message;}finally{btn.disabled=false;}
-};
-poll(render);
-</script>
+<p id="referenceMessage" role="status"></p></form></section><!--android-camera-settings-->
+</div></main>
+<script type="module" src="/settings.js"></script>

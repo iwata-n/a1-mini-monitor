@@ -14,7 +14,7 @@ from unittest.mock import ANY, Mock, patch
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from a1_mini_monitor import android_camera, monitor
+from a1_mini_monitor import android_camera, codex_inspection, monitor
 from a1_mini_monitor.printer_link import PrinterLink
 from a1_mini_monitor.telemetry_history import TelemetryHistory
 
@@ -90,8 +90,12 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(notify.call_count, int(deposited))
                 if deposited:
                     self.assertEqual(notify.call_args.args[1].read_bytes(), self.clear)
+                    self.assertEqual((self.output / result["android_photo"]).read_bytes(), self.dark)
+                    self.assertEqual((self.output / result["photo"]).read_bytes(), self.clear)
+                else:
+                    self.assertNotIn("android_photo", result)
                 self.assertEqual(json.loads((self.output / "checks.jsonl").read_text().splitlines()[-1]), result)
-                self.assertEqual(len(list(self.output.glob("*.jpg"))), 1 + int(deposited))
+                self.assertEqual(len(list(self.output.glob("*.jpg"))), 1 + 2 * int(deposited))
 
     def test_inspection_ignores_failed_expired_and_previous_job_frames(self):
         args = SimpleNamespace(output=self.output, roi=monitor.DEFAULT_ROI, min_sharpness=75)
@@ -127,13 +131,14 @@ class MonitorTests(unittest.TestCase):
                     else:
                         self.assertEqual(result["event"], "inspection")
                         self.assertEqual(result["camera_views"], ["builtin"])
+                        self.assertNotIn("android_photo", result)
                         self.assertNotIn("android_jpeg", ai.call_args.kwargs)
                     self.assertEqual(get_frame.call_count, int(failure != "stale"))
 
     def test_codex_receives_ordered_images_and_reference_in_one_invocation(self):
         photo = self.output / "builtin.jpg"
         photo.write_bytes(self.clear)
-        with patch.object(monitor.subprocess, "Popen") as popen:
+        with patch.object(codex_inspection.subprocess, "Popen") as popen:
             def launched(command, *, cwd, **kwargs):
                 images = [Path(command[i + 1]) for i, token in enumerate(command) if token == "--image"]
                 self.assertEqual([image.read_bytes() for image in images], [self.clear, self.dark, b"diagram"])

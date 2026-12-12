@@ -1,21 +1,18 @@
-# Security Policy
+# セキュリティと運用
 
-## Supported Versions
+## 接続範囲
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+- 管理画面は信頼できるホストのループバックで使います。同じホスト上のプロセスは管理画面にアクセスできます。管理ポートと閲覧用プロキシをLANやインターネットへ直接公開しないでください。
+- リモート接続には認証を設定したTailscale Serveを使います。所有者はServeが付与するログイン情報と所有者ファイルの照合で決まります。このヘッダーを外部から任意に指定できる構成は使用できません。
+- 閲覧者は内蔵・Android両方のライブ映像と印刷状況、直近の判定結果、イベント一覧を見ることができます。画角に人や書類が入らないようにし、Tailnetでアクセスできる利用者を制限してください。
+- 設定の変更、保存した写真、判定の詳細、ジョブ名、3MFの登録と表示は所有者向けです。監視側と閲覧側は同じバージョンで運用してください。
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## 機密情報と画像
 
-## Reporting a Vulnerability
+LANアクセスコード、OpenAI APIキー、Slackの認証情報は監視ホストの資格情報ストアを使用します。LinuxやWSLでは利用するkeyringバックエンドの保存方法を確認してください。認証情報、印刷履歴、写真、設定ファイル、ログ、3MFはリポジトリの外に保管し、アクセス権を制限してください。画面に表示する履歴期間は写真や判定ログの削除期限を意味しません。
 
-Use this section to tell people how to report a vulnerability.
+AndroidのスナップショットはLAN内のHTTP画像です。端末と監視ホストの間の通信は暗号化されません。信頼できるネットワークでのみ使用してください。AIを有効にすると判定対象の写真が選択したプロバイダーへ送られ、Slack通知を有効にすると設定した宛先へ結果や写真が送られます。
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+## 問題の報告
+
+セキュリティに関わる問題は非公開の経路で管理者へ連絡してください。GitHubの「Report a vulnerability」が利用できる場合はそちらを使えます。対象コミット、影響範囲、必要な設定、機密情報を取り除いた再現条件を添えてください。公開IssueやPRに実機情報、認証情報、写真、未加工のログを貼らないでください。

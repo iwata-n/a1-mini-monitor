@@ -18,4 +18,4 @@ dependencies = [
 packages = ["a1_mini_monitor"]
 
 [tool.setuptools.package-data]
-a1_mini_monitor = ["web/*.html", "web/*.js", "schemas/*.json"]
+a1_mini_monitor = ["web/*.html", "web/*.css", "web/*.js", "schemas/*.json"]
