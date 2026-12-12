@@ -14,7 +14,7 @@ from unittest.mock import ANY, Mock, patch
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from a1_mini_monitor import android_camera, monitor
+from a1_mini_monitor import android_camera, codex_inspection, monitor
 from a1_mini_monitor.printer_link import PrinterLink
 from a1_mini_monitor.telemetry_history import TelemetryHistory
 
@@ -138,7 +138,7 @@ class MonitorTests(unittest.TestCase):
     def test_codex_receives_ordered_images_and_reference_in_one_invocation(self):
         photo = self.output / "builtin.jpg"
         photo.write_bytes(self.clear)
-        with patch.object(monitor.subprocess, "Popen") as popen:
+        with patch.object(codex_inspection.subprocess, "Popen") as popen:
             def launched(command, *, cwd, **kwargs):
                 images = [Path(command[i + 1]) for i, token in enumerate(command) if token == "--image"]
                 self.assertEqual([image.read_bytes() for image in images], [self.clear, self.dark, b"diagram"])

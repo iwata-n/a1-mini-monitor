@@ -31,7 +31,10 @@ def api(token, method, fields):
         response = conn.getresponse()
         if response.status != 200:
             raise RuntimeError(f"Slack APIへの接続に失敗しました（HTTP {response.status}）。")
-        result = json.loads(response.read())
+        raw = response.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError
+        result = json.loads(raw)
         if not result.get("ok"):
             code = result.get("error")
             hint = {
@@ -43,7 +46,7 @@ def api(token, method, fields):
             }.get(code, "Slack APIが投稿または認証を受理しませんでした。")
             raise RuntimeError(hint)
         return result, set((response.getheader("x-oauth-scopes") or "").split(","))
-    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, http.client.HTTPException):
         raise RuntimeError("Slack APIの応答を確認できませんでした。") from None
     finally:
         conn.close()

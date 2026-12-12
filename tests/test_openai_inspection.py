@@ -23,6 +23,12 @@ class ResponsesTests(unittest.TestCase):
     def inspect(self):
         return openai_inspection.inspect(self.photo, "test-model", "inspect")
 
+    def test_oversized_answer_is_rejected_before_parsing(self):
+        self.response.read.return_value = b" " * (1024 * 1024 + 1)
+        with self.assertRaisesRegex(ValueError, "大きすぎ"):
+            self.inspect()
+        self.response.read.assert_called_once_with(1024 * 1024 + 1)
+
     def test_sends_one_image_prompt_schema_and_selected_model(self):
         verdict = {"verdict": "suspect", "reason": "造形がずれている"}
         self.response.read.return_value = json.dumps({"status": "completed", "output": [

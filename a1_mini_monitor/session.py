@@ -9,8 +9,7 @@ import time
 from dataclasses import asdict, replace
 from datetime import datetime
 
-from . import anomalies, model_reference
-from . import android_camera, live_camera
+from . import android_camera, anomalies, live_camera, model_reference
 from .lan_codes import resolve
 from .openai_inspection import api_key
 from .private_files import save_json
@@ -19,6 +18,20 @@ from .print_events import PrintStart
 from .printer_link import PrinterLink
 from .printer_reference import AutomaticReference
 from .telemetry_history import TelemetryHistory
+
+
+def inspection_delay(result, interval, elapsed, *, login_failed=False, recheck=None, now=None):
+    """Rechecks keep their deadline. Start checks and transient failures retry sooner."""
+    if recheck is not None:
+        return max(0, recheck.due - (time.monotonic() if now is None else now))
+    event = result["event"]
+    if result.get("startup_check") or (event == "startup_wait" and not result.get("waiting_for_extrusion")):
+        return 30
+    if event == "quality_skip":
+        return 600
+    if login_failed or event in ("idle", "printer_error", "job_changed"):
+        return 30
+    return max(0, interval - elapsed)
 
 
 class MonitorSession:
@@ -57,6 +70,7 @@ class MonitorSession:
         self.history = TelemetryHistory(self.args.output, self.serial)
         self.history_views_lock = threading.Lock()
         self.history_views = {}
+        self.history_log_version = None
         self.phase = "stopped"
         self.last = None
         self.error = ""
@@ -70,10 +84,19 @@ class MonitorSession:
                 self.live.request_view()
             progress = self.print_progress
             public_progress = {k: v for k, v in progress.items() if k != "_reference_run"} if progress else None
-            state = dict(print_progress=public_progress, event_status=self.event_status, phase=self.phase, last=self.last, error=self.error, preview=self.live.snapshot() if self.live else None,
-                         preferences=asdict(self.prefs), next_check=self.next_check, recheck_pending=self.recheck_pending)
-            state["auto_reference"] = self.auto_reference.snapshot() if self.auto_reference else None
-            state["builtin_camera_configurable"] = self.settings_path.exists()
+            state = {
+                "print_progress": public_progress,
+                "event_status": self.event_status,
+                "phase": self.phase,
+                "last": self.last,
+                "error": self.error,
+                "preview": self.live.snapshot() if self.live else None,
+                "preferences": asdict(self.prefs),
+                "next_check": self.next_check,
+                "recheck_pending": self.recheck_pending,
+                "auto_reference": self.auto_reference.snapshot() if self.auto_reference else None,
+                "builtin_camera_configurable": self.settings_path.exists(),
+            }
             if self.phase == "stopped":
                 state.update(host=self.host, serial=self.serial, models=self.models)
             history = self.history
@@ -93,23 +116,30 @@ class MonitorSession:
         return state
 
     def history_with_views(self, events):
+        """Only cache visible photo IDs and invalidate misses when the log changes."""
         keys = {event["inspection"] for event in events if "inspection" in event}
         with self.history_views_lock:
-            missing = keys - self.history_views.keys()
-            views = {key: self.history_views.get(key, []) for key in keys}
-            if missing:
-                try:
-                    for record in anomalies.check_reports(self.args.output):
-                        key = anomalies.inspection_photo_name(record)
-                        if key in missing:
-                            views[key] = anomalies.inspection_views(record)
-                            missing.remove(key)
-                            if not missing:
-                                break
-                except OSError:
-                    # Leave unread entries eligible for a retry without hiding the event list.
-                    for key in missing:
-                        views.pop(key, None)
+            views = {key: self.history_views[key] for key in keys if key in self.history_views}
+            try:
+                if keys:
+                    stat = (self.args.output / "checks.jsonl").stat()
+                    version = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+                    if version != self.history_log_version:
+                        views.clear()
+                    missing = keys - views.keys()
+                    if missing:
+                        for record in anomalies.check_reports(self.args.output):
+                            key = anomalies.inspection_photo_name(record)
+                            if key in missing:
+                                views[key] = anomalies.inspection_views(record)
+                                missing.remove(key)
+                                if not missing:
+                                    break
+                        views.update({key: [] for key in missing})
+                    self.history_log_version = version
+            except OSError:
+                # A missing log must not hide or block the rest of the history.
+                views.clear()
             self.history_views = views
         for event in events:
             if cameras := views.get(event.get("inspection")):
@@ -360,16 +390,8 @@ class MonitorSession:
                                             paused_frames=lambda: live.sample(self.burst_size, paused=True, cancelled=inactive,
                                                                               timestamped=True),
                                             history=self.history, commit_lock=self.lock, android=self.android_camera)
-                delay = max(0, prefs.minutes * 60 - (time.monotonic() - start))
-                if login_error is not None or result["event"] in ("idle", "printer_error", "job_changed"):
-                    delay = 30
-                if result.get("event") == "quality_skip":
-                    delay = 600
-                if (result.get("event") == "startup_wait" and not result.get("waiting_for_extrusion")
-                        or result.get("startup_check")):
-                    delay = 30
-                if current_guard.recheck:
-                    delay = max(0, current_guard.recheck.due - time.monotonic())
+                delay = inspection_delay(result, prefs.minutes * 60, time.monotonic() - start,
+                                         login_failed=login_error is not None, recheck=current_guard.recheck)
                 with self.lock:
                     if revision != self.inspection_revision or current_guard is not guard:
                         continue

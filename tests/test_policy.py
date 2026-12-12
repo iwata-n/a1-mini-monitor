@@ -7,7 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from a1_mini_monitor import monitor
+from a1_mini_monitor import codex_inspection, monitor
+from a1_mini_monitor.session import inspection_delay
 from a1_mini_monitor.preferences import Preferences, post_result, slack_url
 
 
@@ -91,27 +92,42 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("ジョブが変わりました",result["action_status"])
         self.slack.assert_called_once()
 
+    def test_service_journal_omits_inspection_details_while_history_keeps_them(self):
+        self.args.service = True
+        self.check.return_value = dict(event="inspection", verdict="ok", photo="private.jpg", reason="private detail")
+        with patch("builtins.print", wraps=print) as printer:
+            result = self.cycle(Preferences())
+        journal = json.loads(printer.call_args.args[0])
+        self.assertEqual(journal, {key: result[key] for key in ("time", "event", "verdict")})
+        saved = json.loads((self.args.output / "checks.jsonl").read_text())
+        self.assertEqual(saved["reason"], "private detail")
+
+    def test_invalid_or_oversized_ai_reasons_are_not_saved(self):
+        for reason in ["x" * 4097, chr(0xd800)]:
+            with self.assertRaises(ValueError):
+                monitor.validate_verdict({"verdict": "ok", "reason": reason})
+
     def test_model_reaches_cli(self):
         def fake_popen(command, **kwargs):
             self.assertIn("--model", command)
             self.assertEqual(command[command.index("--model")+1], "test-image-model")
             Path(command[command.index("-o")+1]).write_text('{"verdict":"ok","reason":"test"}')
             return popen.return_value
-        with patch.object(monitor.subprocess, "Popen", side_effect=fake_popen) as popen:
+        with patch.object(codex_inspection.subprocess, "Popen", side_effect=fake_popen) as popen:
             proc = popen.return_value.__enter__.return_value
             proc.returncode = 0
             proc.communicate.return_value = (None, "")
             self.assertEqual(monitor.inspect_photo(self.args.output/"photo.jpg","test-image-model")["verdict"],"ok")
 
     def test_cancels_running_codex_process_group(self):
-        with patch.object(monitor.subprocess, "Popen") as popen, patch.object(monitor.os, "killpg") as kill:
+        with patch.object(codex_inspection.subprocess, "Popen") as popen, patch.object(codex_inspection.os, "killpg") as kill:
             child = popen.return_value.__enter__.return_value
             child.communicate.side_effect = subprocess.TimeoutExpired("codex", 0.25)
             cancelled = Mock(side_effect=[False, False, True])
             with self.assertRaisesRegex(RuntimeError, "中止"):
                 monitor.inspect_photo(self.args.output / "photo.jpg", cancelled=cancelled)
             self.assertTrue(popen.call_args.kwargs["start_new_session"])
-            kill.assert_called_once_with(child.pid, monitor.signal.SIGKILL)
+            kill.assert_called_once_with(child.pid, codex_inspection.signal.SIGKILL)
 
     def test_slack_http_transport(self):
         with patch("a1_mini_monitor.preferences.http.client.HTTPSConnection") as connection:
@@ -136,6 +152,22 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 slack_url("serial","http://invalid.host/secret")
             store.return_value.set_password.assert_not_called()
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_intervals_and_retries(self):
+        self.assertEqual(inspection_delay({"event": "inspection"}, 900, 42), 858)
+        self.assertEqual(inspection_delay({"event": "inspection"}, 60, 80), 0)
+        for event in ("startup_wait", "printer_error", "job_changed", "idle"):
+            self.assertEqual(inspection_delay({"event": event}, 900, 4), 30)
+        self.assertEqual(inspection_delay({"event": "quality_skip"}, 900, 4), 600)
+        self.assertEqual(inspection_delay({"event": "quality_skip", "startup_check": True}, 900, 4), 30)
+        self.assertEqual(inspection_delay({"event": "analysis_error"}, 900, 4, login_failed=True), 30)
+
+    def test_recheck_takes_precedence(self):
+        pending = SimpleNamespace(due=45)
+        self.assertEqual(inspection_delay({"event": "idle"}, 600, 3, recheck=pending, now=36), 9)
+        self.assertEqual(inspection_delay({"event": "idle"}, 600, 3, recheck=pending, now=60), 0)
 
 
 class MqttControlTests(unittest.TestCase):

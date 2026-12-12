@@ -1,4 +1,4 @@
-"""Use the Mac user's Keychain and OpenAI Responses API for image inspection."""
+"""Use the monitor host's keyring and OpenAI Responses API for image inspection."""
 import base64
 import http.client
 import json
@@ -56,7 +56,9 @@ def inspect(photo, model, prompt, *, first_layer=False, reference=None, android_
                      401: "APIキーを確認してください。", 403: "プロジェクトの権限を確認してください。",
                      404: "モデル名と利用権限を確認してください。", 429: "利用枠とレート上限を確認してください。"}
             raise RuntimeError(f"OpenAI API判定失敗（HTTP {response.status}）。" + hints.get(response.status, ""))
-        raw = response.read()
+        raw = response.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("OpenAI APIの応答が大きすぎます。")
     except (OSError, http.client.HTTPException):
         raise RuntimeError("OpenAI APIと通信できませんでした。") from None
     finally:
@@ -69,6 +71,6 @@ def inspect(photo, model, prompt, *, first_layer=False, reference=None, android_
                      for part in item["content"]]
             if len(parts) == 1 and parts[0]["type"] == "output_text":
                 return json.loads(parts[0]["text"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         pass
     raise ValueError("OpenAI APIから完了した画像判定を取得できませんでした。")
