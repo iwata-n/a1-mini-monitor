@@ -7,12 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import sys as _sys
-if _sys.platform == 'darwin':
-    from keyring.backends.macOS import Keyring
-else:  # Linux/WSL: use the configured keyring backend instead of the macOS Keychain
-    from keyring import get_keyring as Keyring
-from keyring.errors import KeyringError
+from .credentials import Keyring, KeyringError
 
 
 NOTIFICATION_EVENTS = {

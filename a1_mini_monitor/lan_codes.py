@@ -1,10 +1,5 @@
-"""Store printer LAN codes in the signed-in Mac user's Keychain."""
-import sys as _sys
-if _sys.platform == 'darwin':
-    from keyring.backends.macOS import Keyring
-else:  # Linux/WSL: use the configured keyring backend instead of the macOS Keychain
-    from keyring import get_keyring as Keyring
-from keyring.errors import KeyringError
+"""Store printer LAN codes in the monitor host's keyring."""
+from .credentials import Keyring, KeyringError
 
 SERVICE = "A1 mini 造形監視"
 
@@ -22,7 +17,7 @@ def resolve(serial, entered):
             return entered
         saved = store.get_password(SERVICE, account)
     except KeyringError:
-        raise RuntimeError("キーチェーンにアクセスできません。Macのキーチェーンのロックとアクセス許可を確認してください。") from None
+        raise RuntimeError("キーチェーンにアクセスできません。ホストのキーチェーンのロックとアクセス許可を確認してください。") from None
     if not saved:
         raise ValueError("このプリンターのLANアクセスコードは未保存です。本体のコードを入力してください。")
     return saved

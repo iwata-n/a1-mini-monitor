@@ -7,12 +7,12 @@ from ipaddress import IPv4Address, IPv4Network
 import json
 import re
 import socket
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 from PIL import Image
+
+from .private_files import save_json
 
 FRAME_PATH = "/android-camera.jpg"
 SETTINGS_PATH = "/android-camera/settings"
@@ -133,16 +133,7 @@ class AndroidCamera:
             elif source == self._source:
                 return settings
             else:
-                self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                tmp = None
-                try:
-                    with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as file:
-                        tmp = Path(file.name)
-                        json.dump(settings, file)
-                    tmp.replace(self.path)
-                finally:
-                    if tmp is not None:
-                        tmp.unlink(missing_ok=True)
+                save_json(self.path, settings)
             self._source = source
             self._revision += 1
             self._frame, self._state = None, 202

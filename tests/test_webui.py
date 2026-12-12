@@ -219,8 +219,8 @@ class SettingsTests(unittest.TestCase):
 
     def test_independent_settings_are_reused_by_connection_only_start(self):
         args = SimpleNamespace(output=Path(self.enterContext(tempfile.TemporaryDirectory())))
-        resolve_api_key = self.enterContext(patch("a1_mini_monitor.webui.api_key"))
-        resolve_webhook = self.enterContext(patch("a1_mini_monitor.webui.slack_url"))
+        resolve_api_key = self.enterContext(patch("a1_mini_monitor.session.api_key"))
+        resolve_webhook = self.enterContext(patch("a1_mini_monitor.session.slack_url"))
         ran = threading.Event()
         check = Mock(side_effect=lambda *args, **kwargs: ran.set() or {"event": "idle"})
         session = MonitorSession(args, check, Mock(), Mock(), 600)
@@ -259,7 +259,7 @@ class SettingsTests(unittest.TestCase):
             "host": "192.0.2.1", "serial": "DEMO", "enabled": False,
             "preferences": {"ai_provider": "openai", "ai_enabled": False},
         }))
-        resolve_api_key = self.enterContext(patch("a1_mini_monitor.webui.api_key"))
+        resolve_api_key = self.enterContext(patch("a1_mini_monitor.session.api_key"))
         check, login = Mock(), Mock()
         session = MonitorSession(args, check, Mock(), login, 600)
         session.start(dict(host="192.0.2.1", serial="DEMO", code="test"))
@@ -357,7 +357,7 @@ class SettingsTests(unittest.TestCase):
                 patch("a1_mini_monitor.monitor.openai_inspection.inspect", side_effect=infer), \
                 patch.object(android_camera, "fetch_frame", side_effect=lambda *a, **kw: external[job["task_id"]]) as fetch, \
                 patch.object(android_camera, "FRAME_INTERVAL", 0.01), \
-                patch("a1_mini_monitor.webui.api_key"), \
+                patch("a1_mini_monitor.session.api_key"), \
                 patch("a1_mini_monitor.monitor.deliver_bot", side_effect=notify) as ai_notify, \
                 patch("a1_mini_monitor.print_events.deliver_bot", return_value="link") as event_notify, \
                 ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -397,7 +397,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertTrue(before["preferences"]["ai_enabled"])
                 self.assertIsNone(before["preferences"]["builtin_camera_enabled"])
                 self.assertEqual(toggle("false")[0], 400)
-                with patch("a1_mini_monitor.webui.os.replace", side_effect=OSError("save failed")):
+                with patch("a1_mini_monitor.private_files.os.replace", side_effect=OSError("save failed")):
                     self.assertEqual(toggle(False)[0], 500)
                 self.assertTrue(request("/status")[1]["preferences"]["ai_enabled"])
                 self.assertTrue(json.loads(session.settings_path.read_text())["preferences"]["ai_enabled"])

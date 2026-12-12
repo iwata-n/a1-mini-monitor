@@ -4,12 +4,7 @@ import http.client
 import json
 import re
 
-import sys as _sys
-if _sys.platform == 'darwin':
-    from keyring.backends.macOS import Keyring
-else:  # Linux/WSL: use the configured keyring backend instead of the macOS Keychain
-    from keyring import get_keyring as Keyring
-from keyring.errors import KeyringError
+from .credentials import Keyring, KeyringError
 
 from .resources import verdict_schema
 

@@ -4,6 +4,9 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from contextlib import suppress
+
+from .private_files import save_bytes
 
 
 PHOTO_NAME = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.jpg")
@@ -39,6 +42,22 @@ def android_photo_path(builtin):
     return photo.with_stem(photo.stem + "-android")
 
 
+def archive_photos(output, record, android_jpeg):
+    """Preserve the built-in image even if the archive or second camera fails."""
+    if record.get("verdict") == "suspect":
+        archive = output / "anomalies"
+        photo = output / record["photo"]
+        with suppress(OSError):
+            archive.mkdir(mode=0o700, exist_ok=True)
+            if not archive.is_symlink():
+                record["photo"] = photo.rename(archive / photo.name).relative_to(output).as_posix()
+    if record["event"] == "inspection" and android_jpeg is not None:
+        relative = android_photo_path(record["photo"])
+        with suppress(OSError):
+            save_bytes(output / relative, android_jpeg)
+            record["android_photo"] = relative.as_posix()
+
+
 def inspection_file(output, report, *, android=False):
     if not inspection_photo_name(report):
         return None
@@ -48,7 +67,7 @@ def inspection_file(output, report, *, android=False):
         if report.get("android_photo") != relative.as_posix() or "android" not in inspection_views(report):
             return None
         path = output / relative
-    if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(output.resolve()):
+    if not path.parent.is_symlink() and path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(output.resolve()):
         return path
     return None
 
@@ -109,7 +128,7 @@ def find_inspection(output, event):
 def evidence(output):
     archive = output / "anomalies"
     photos = {p.name: (p, "") for p in archive.glob("*.jpg")
-              if PHOTO_NAME.fullmatch(p.name) and not p.is_symlink() and p.is_file()}
+              if PHOTO_NAME.fullmatch(p.name) and not p.is_symlink() and p.is_file()} if not archive.is_symlink() else {}
     for report in check_reports(output):
         if report.get("event") != "inspection" or report.get("verdict") != "suspect":
             continue
