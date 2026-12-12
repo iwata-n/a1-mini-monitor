@@ -26,7 +26,7 @@ class PolicyTests(unittest.TestCase):
         self.slack = self.scope.enter_context(patch.object(monitor, "deliver_bot", return_value="https://example.slack.com/archives/test"))
 
     def cycle(self, prefs, cancelled=lambda: False):
-        return monitor.monitor_once("host","serial","code",None,self.args,prefs,"test",cancelled,start_guard=self.guard)
+        return monitor.monitor_once("host","030EXAMPLE","code",None,self.args,prefs,"test",cancelled,start_guard=self.guard)
 
     def test_blurry_retakes_once_and_rechecks_state(self):
         self.check.side_effect = [{"event":"quality_skip"},{"event":"quality_skip"}]

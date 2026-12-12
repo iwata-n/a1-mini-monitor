@@ -3,7 +3,7 @@
 <main class="monitor-dashboard">
 <section class="job-card" aria-label="印刷状況"></section>
 <section class="camera-card">
-<div class="camera-head"><h1>ライブカメラ</h1><button type="button" id="stop" hidden>監視を停止</button><a class="start-link" id="configure" href="/settings" hidden>監視を開始</a></div>
+<div class="camera-head"><h1>ライブカメラ</h1><button type="button" id="stop" hidden>監視を停止</button><a class="start-link" id="configure" href="./settings" hidden>監視を開始</a></div>
 <p id="message" role="alert" hidden></p>
 <div class="camera-views">
 <div class="preview" id="preview">
@@ -11,10 +11,10 @@
 <select id="builtinCamera" aria-label="内蔵カメラ" aria-describedby="cameraStatus" hidden>
 <option value="legacy" disabled>印刷中のみ</option><option value="on">ON</option><option value="off">OFF</option>
 </select></div>
-<button class="camera-zoom" type="button" disabled aria-haspopup="dialog" aria-label="内蔵カメラを拡大"><img id="cameraImage" alt="A1 miniのライブ映像" hidden><span class="zoom-glyph" aria-hidden="true">⛶</span></button><p id="cameraStatus" role="status">接続中…</p></div>
+<button class="camera-zoom" type="button" disabled aria-haspopup="dialog" aria-label="内蔵カメラを拡大"><img id="cameraImage" alt="内蔵カメラのライブ映像" hidden><span class="zoom-glyph" aria-hidden="true">⛶</span></button><p id="cameraStatus" role="status">接続中…</p></div>
 <!--android-camera-->
 </div>
-<div class="instrument-jump"><a id="androidSetup" href="/settings#android-camera" hidden>Androidカメラを設定</a><a href="#printerData">本体データ ↓</a><a href="#eventHistory">印刷イベント ↓</a></div>
+<div class="instrument-jump"><a id="androidSetup" href="./settings#android-camera" hidden>Androidカメラを設定</a><a href="#printerData">本体データ ↓</a><a href="#eventHistory">印刷イベント ↓</a></div>
 <details id="modelPanel" hidden><summary>造形の参照図 <span id="modelState"></span></summary><p id="modelCaption"></p>
 <img id="modelDiagram" alt="現在の印刷に対応する予定押出経路" hidden>
 <p id="modelLegend" hidden>灰色は前層まで、緑は現在層の予定経路です。</p></details></section>
@@ -26,7 +26,7 @@
 <p id="result" role="status">監視を開始すると結果を表示します。</p>
 <details id="inspectionDetail" hidden><summary>確認の詳細</summary><p id="resultDetail"></p><p id="eventStatus" hidden></p></details>
 <div class="check-times"><span>最終確認 <time id="last">—</time></span><span id="nextRow" hidden><span id="nextLabel">次回</span> <time id="nextCheck"></time></span></div>
-<div class="check-links"><a href="#eventHistory" id="showInspections">判定履歴</a><a href="/anomalies">異常検知の写真</a><a id="postedMessage" hidden target="_blank" rel="noopener noreferrer">Slackで確認</a></div>
+<div class="check-links"><a href="#eventHistory" id="showInspections">判定履歴</a><a href="./anomalies">異常検知の写真</a><a id="postedMessage" hidden target="_blank" rel="noopener noreferrer">Slackで確認</a></div>
 <!--print-preview-->
 </section>
 <!--telemetry-->

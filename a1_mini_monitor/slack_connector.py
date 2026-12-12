@@ -76,7 +76,7 @@ def share_photo(call, message, photo, cancelled, *, channel=None):
     if not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
         raise RuntimeError("投稿する判定写真をJPEGとして確認できませんでした。")
     ticket = call(3, "slack_get_file_upload_url", {
-        "filename":photo.name, "content_length":len(data), "alt_txt":"A1 miniの造形写真",
+        "filename":photo.name, "content_length":len(data), "alt_txt":"プリンターの造形写真",
     })
     # Slack's connector also delivers the native ticket as two labelled lines.
     if isinstance(ticket.get("result"), str):

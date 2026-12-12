@@ -73,7 +73,7 @@ class MonitorTests(unittest.TestCase):
                      "text": json.dumps({"verdict": verdict, "reason": "判定"})}]}]}).encode()
                 guard = monitor.PrintStart()
                 guard.deposited = deposited
-                result = monitor.monitor_once("host", "serial", "code", None, args, prefs, start_guard=guard,
+                result = monitor.monitor_once("host", "030EXAMPLE", "code", None, args, prefs, start_guard=guard,
                                               frames=lambda: [self.clear], android=android)
                 fetch.assert_called_once_with(("192.168.0.20", 8080), interface="camera-test")
                 request = https.return_value.request
@@ -122,7 +122,7 @@ class MonitorTests(unittest.TestCase):
                       patch.object(monitor, "printer_report", side_effect=[report, new_report]),
                       patch.object(monitor, "inspect_photo", return_value={"verdict": "ok", "reason": "判定"}) as ai):
                     try:
-                        result = monitor.monitor_once("host", "serial", "code", None, args, frames=frames, android=android)
+                        result = monitor.monitor_once("host", "030EXAMPLE", "code", None, args, frames=frames, android=android)
                     finally:
                         release.set()
                     if failure == "next_job":
@@ -165,7 +165,7 @@ class MonitorTests(unittest.TestCase):
                   patch.object(monitor, "printer_report", return_value=report),
                   patch.object(monitor, "inspect_photo", return_value={"verdict": "ok" if state == "PREPARE" else "unclear",
                                                                       "reason": "判定"}) as ai):
-                result = monitor.monitor_once("host", "serial", "code", None, args, start_guard=guard, printer_link=link,
+                result = monitor.monitor_once("host", "030EXAMPLE", "code", None, args, start_guard=guard, printer_link=link,
                                               frames=lambda: [self.clear], paused_frames=lambda: [self.clear],
                                               android=android)
                 self.assertEqual(result["event"], event)
@@ -205,7 +205,7 @@ class MonitorTests(unittest.TestCase):
                 monitor, "inspect_photo", side_effect=[{"verdict": verdict, "reason": "判定"}
                                                        for verdict in ("suspect", "unclear", "ok")]) as analyze:
             def run():
-                return monitor.monitor_once("host", "serial", "code", None, args, prefs, frames=lambda: [self.clear],
+                return monitor.monitor_once("host", "030EXAMPLE", "code", None, args, prefs, frames=lambda: [self.clear],
                                             start_guard=guard, printer_link=link, paused_frames=paused_frames, history=history)
 
             self.assertEqual(run()["verdict"], "suspect")
@@ -267,7 +267,7 @@ class MonitorTests(unittest.TestCase):
                     side_effect=[first, {"gcode_state": state, "task_id": task}]), patch.object(
                     monitor, "camera_frames", return_value=[self.clear]), patch.object(
                     monitor, "inspect_photo", return_value={"verdict": "ok", "reason": "OK"}) as ai:
-                self.assertEqual(monitor.monitor_once("host", "serial", "code", None, args)["event"], event)
+                self.assertEqual(monitor.monitor_once("host", "030EXAMPLE", "code", None, args)["event"], event)
                 self.assertEqual(ai.call_count, int(event == "inspection"))
 
     def test_preview_uses_first_decodable_printing_frame_only(self):
@@ -297,7 +297,7 @@ class MonitorTests(unittest.TestCase):
                                         ("RUNNING", self.clear, "inspection"), ("RUNNING", self.clear, "analysis_error")):
                 report.return_value = {"gcode_state": state, "task_id": "123"}
                 api.return_value = {"verdict": "ok" if event == "inspection" else "suspect", "reason": "確認" if event == "inspection" else ""}
-                result = monitor.monitor_once("host", "serial", "code", None, args, prefs, frames=lambda: [frame])
+                result = monitor.monitor_once("host", "030EXAMPLE", "code", None, args, prefs, frames=lambda: [frame])
                 self.assertEqual(result["event"], event)
                 if event in ("inspection", "analysis_error"):
                     api.assert_called_once_with(self.output / result["photo"], "vision-test", monitor.FIRST_LAYER_PROMPT,
@@ -353,7 +353,7 @@ class MonitorTests(unittest.TestCase):
                     (1, "ok", monitor.FIRST_LAYER_PROMPT, True), (2, "unclear", monitor.PROMPT, True)]:
                 mqtt.return_value = {"gcode_state":"RUNNING", "task_id":"job1", "layer_num":layer}
                 ai.return_value = {"verdict":verdict, "reason":"test"}
-                r = monitor.monitor_once("host", "serial", "code", None, args, prefs,
+                r = monitor.monitor_once("host", "030EXAMPLE", "code", None, args, prefs,
                                          frames=lambda: [self.clear], start_guard=guard)
                 self.assertEqual(r["event"], "inspection" if posted else "startup_wait")
                 self.assertEqual(slack.called, posted)
@@ -374,7 +374,7 @@ class MonitorTests(unittest.TestCase):
                 report = {"gcode_state":state, "task_id":state, "layer_num":0}
                 mqtt.return_value = report
                 def cycle():
-                    return monitor.monitor_once("host", "serial", "code", None, args, prefs,
+                    return monitor.monitor_once("host", "030EXAMPLE", "code", None, args, prefs,
                                                 frames=lambda: [self.clear], start_guard=guard)
                 r = cycle()
                 self.assertTrue(r["bed_obstruction"])
@@ -392,7 +392,7 @@ class MonitorTests(unittest.TestCase):
         report = {"gcode_state":"RUNNING", "task_id":"job1", "layer_num":0}
         with patch.object(monitor, "printer_report", side_effect=[report, {**report,"layer_num":1}]), \
              patch.object(monitor, "inspect_photo", self.ai):
-            r = monitor.monitor_once("host", "serial", "code", None, args, frames=lambda: [self.clear])
+            r = monitor.monitor_once("host", "030EXAMPLE", "code", None, args, frames=lambda: [self.clear])
             self.assertEqual(r["event"], "startup_wait")
             self.ai.assert_not_called()
 

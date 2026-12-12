@@ -4,13 +4,13 @@ import './reference-settings.js';
 function selectPanel(event) {
   const target = document.getElementById(location.hash.slice(1));
   const section = target?.closest('.settings-content > section');
-  const current = section || el(location.pathname === '/slack-bot' ? 'notifications' : 'monitoring');
+  const current = section || el(location.pathname.endsWith('/slack-bot') ? 'notifications' : 'monitoring');
   for (const panel of document.querySelectorAll('.settings-content > section')) panel.hidden = panel !== current;
   for (const link of document.querySelectorAll('.settings-nav a')) {
     if (link.hash === '#' + current.id) link.setAttribute('aria-current', 'location');
     else link.removeAttribute('aria-current');
   }
-  if (location.pathname === '/slack-bot' || target?.closest('#bot')) el('bot').open = true;
+  if (location.pathname.endsWith('/slack-bot') || target?.closest('#bot')) el('bot').open = true;
   if (section && target !== current && !target.hidden) target.focus({preventScroll:true});
   if (event && target === current) {
     current.tabIndex = -1;
@@ -23,6 +23,32 @@ window.addEventListener('hashchange', selectPanel);
 
 let initialized = false, wasActive = false;
 let searching = false, autoSearched = false;
+let adding = false, last;
+const choices = el('printerModel');
+function modelHint() {
+  const serial = el('serial').value.trim().toUpperCase();
+  const model = choices.value ? choices.selectedOptions[0] :
+    [...choices.options].find(o => o.dataset.prefix && serial.startsWith(o.dataset.prefix));
+  const info = model?.dataset.camera === 'rtsps' ? '内蔵映像には本体の「LAN Only Liveview」を有効にしてください。' :
+    model ? '内蔵カメラはJPEGで接続します。' : 'LAN検索またはシリアル番号から機種を判別します。';
+  el('modelHint').textContent = (model ? model.value + ' · ' : '') + info;
+}
+choices.onchange = el('serial').oninput = modelHint;
+window.addEventListener('hashchange', () => {
+  if (adding && el('monitoring').hidden) el('addPrinter').click();
+});
+el('addPrinter').onclick = () => {
+  if (!last || busy) return;
+  adding = !adding;
+  initialized = false;
+  el('connection').reset();
+  el('serial').readOnly = false;
+  el('choices').replaceChildren();
+  el('discovery').hidden = el('message').hidden = true;
+  render(last);
+  if (adding) { choices.focus(); scan(); }
+};
+
 async function scan() {
   if (searching) return;
   searching = true; el('scan').disabled = true;
@@ -30,21 +56,25 @@ async function scan() {
   el('scanStatus').textContent = 'LAN内のBambuプリンターを検索中…';
   try {
     const data = await post('/discover');
-    if (wasActive) return;
-    el('scanStatus').textContent = data.printers.length ? '使用するプリンターを選択してください。' : '候補が見つかりません。再検索するか、手動で入力してください。';
+    if (wasActive && !adding) return;
+    el('scanStatus').textContent = '使用するプリンターを選択してください。';
     for (const printer of data.printers) {
+      if (el('serial').readOnly && printer.serial.toUpperCase() !== el('serial').value.toUpperCase()) continue;
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'candidate';
       b.textContent = [printer.model, printer.name, printer.host, printer.serial].filter(Boolean).join(' · ');
       b.onclick = () => {
         if (el('host').disabled) return;
         el('host').value = printer.host; el('serial').value = printer.serial;
+        choices.value = [...choices.options].some(o => o.value === printer.model) ? printer.model : '';
+        modelHint();
         el('code').value = ''; el('code').focus();
         el('choices').replaceChildren();
         el('scanStatus').textContent = (printer.name || printer.model || printer.host) + ' を選択しました。';
       };
       el('choices').append(b);
     }
+    if (!el('choices').childElementCount) el('scanStatus').textContent = '候補が見つかりません。再検索するか、手動で入力してください。';
   } catch(e) {el('scanStatus').textContent = e.message;}
   finally {searching = false; el('scan').disabled = false;}
 }
@@ -69,14 +99,28 @@ function toggleProvider() {
 }
 el('provider').onchange = toggleProvider;
 function render(s) {
+  last = s;
   showPhase(s);
+  el('currentPrinter').textContent = adding ? '新しいプリンター' : s.printer_model || 'Bambu Lab';
+  el('addPrinter').hidden = !s.printers || (!adding && (s.printers.length >= 8 || (!s.host && s.phase === 'stopped')));
+  el('addPrinter').textContent = adding ? '追加をやめる' : '＋ プリンターを追加';
+  el('addPrinter').disabled = busy;
+  el('newPrinter').hidden = !adding;
+  el('start').textContent = adding ? '追加して監視を開始' : '監視を開始';
+  el('unavailable').hidden = !s.unavailable_slots?.length;
+  el('unavailable').textContent = '設定を読み込めない機体があります。保存先を確認してください。';
+  el('readOnlyHint').hidden = !s.monitor_only;
+  el('anomaly').disabled = Boolean(s.monitor_only);
+  el('actionHint').hidden = Boolean(s.monitor_only);
   const active = s.phase !== 'stopped', p = s.preferences;
   el('aiSummary').textContent = (p.ai_enabled ? '有効' : '無効') + ' · ' +
     (p.ai_provider === 'openai' ? 'OpenAI API' : 'Codex') + ' · ' + p.minutes + '分間隔';
   const phaseChanged = !initialized || active !== wasActive;
   wasActive = active;
-  el('locked').hidden = el('aiLocked').hidden = !active;
-  el('connection').hidden = el('scan').hidden = el('aiSettings').hidden = active;
+  el('locked').hidden = !active || adding;
+  el('aiLocked').hidden = !active;
+  el('connection').hidden = el('scan').hidden = active && !adding;
+  el('aiSettings').hidden = active;
   el('start').disabled = busy;
   el('stop').disabled = busy || s.phase === 'stopping';
   if (phaseChanged) {
@@ -85,8 +129,13 @@ function render(s) {
     toggleSlack();
   }
   if (!active && phaseChanged) {
-    el('host').value = s.host; el('serial').value = s.serial;
+    if (!adding) {
+      el('host').value = s.host; el('serial').value = s.serial;
+      el('serial').readOnly = Boolean(s.serial && s.builtin_camera_configurable && s.printers);
+      choices.value = p.printer_model || '';
+    }
     for (const id of ['minutes','model','blurry','anomaly']) el(id).value = p[id];
+    if (s.monitor_only) el('anomaly').value = 'continue';
     el('models').replaceChildren(...(s.models || []).map(name => new Option(name, name)));
     el('provider').value = p.ai_provider || 'codex';
     el('apiModel').value = p.api_model || '';
@@ -95,18 +144,20 @@ function render(s) {
     el('coolBed').value = p.cool_bed_c ?? 35;
     toggleSlack();
   }
-  if (active && phaseChanged) {
+  if (active && phaseChanged && !adding) {
     for (const id of ['host','serial','code','webhook','apiKey']) el(id).value = '';
     el('aiSettings').open = false;
     el('choices').replaceChildren(); el('scanStatus').textContent = '';
   }
   initialized = true;
-  if (active) el('discovery').hidden = true;
+  modelHint();
+  if (active && !adding) el('discovery').hidden = true;
   if (!autoSearched && !active && !el('monitoring').hidden && !s.host) { autoSearched = true; scan(); }
 }
 el('connection').addEventListener('submit', e => {
   e.preventDefault();
-  if (!el('connection').hidden) action('/start',{
+  if (!el('connection').hidden) action(adding ? '/printers' : '/start',{
+    printer_model:choices.value,
     host:el('host').value.trim(), serial:el('serial').value.trim(), code:el('code').value
   }, render);
 });
@@ -135,7 +186,7 @@ el('deliverySettings').onsubmit = e => {
   saveSettings('/slack-delivery', {
     slack_transport:transport, cool_bed_c:Number(el('coolBed').value),
     webhook:usesWebhook ? el('webhook').value.trim() : undefined,
-    serial:usesWebhook ? el('serial').value.trim() : undefined
+    serial:usesWebhook ? (last.serial || el('serial').value.trim()) : undefined
   }, 'saveDelivery', 'deliveryResult', '投稿方法と通知温度を保存しました。', 'webhook');
 };
 const eventFields = el('eventFields'), eventResult = el('eventResult');

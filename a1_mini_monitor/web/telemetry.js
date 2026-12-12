@@ -26,7 +26,7 @@ export const renderPrinterTelemetry = (() => {
     node('historyLoad').hidden = Boolean(archive);
     const requestedId = archiveId;
     try {
-      const response = await fetch('/history', {cache:'no-store'});
+      const response = await fetch('./history', {cache:'no-store'});
       if (!response.ok) throw Error();
       const data = await response.json();
       if (requestedId !== archiveId || data.id !== requestedId) return;
@@ -139,7 +139,7 @@ export const renderPrinterTelemetry = (() => {
       node('eventHistory').scrollIntoView();
     }
   });
-  const slots = Array.from({length:4}, (_, index) => {
+  function makeSlot(_, index) {
     const item = document.createElement('li');
     item.className = 'instrument-slot';
     const label = document.createElement('span');
@@ -153,20 +153,27 @@ export const renderPrinterTelemetry = (() => {
     item.append(label, document.createElement('strong'), detail);
     node('feederSlots').append(item);
     return item;
-  });
+  }
+  let slots = [];
   function renderFeeder(feeder) {
     node('instrumentFeeder').hidden = !feeder;
     if (!feeder) return;
+    const length = feeder.slots.length === 7 ? 7 : 4;
+    if (length !== slots.length) {
+      node('feederSlots').replaceChildren();
+      slots = Array.from({length}, makeSlot);
+    }
+    node('feederName').textContent = length === 7 ? 'AMS 3P' : 'AMS';
     const active = feeder.active, external = feeder.external || {};
     let source = '使用先未取得';
-    if (Number.isInteger(active) && active >= 0 && active < 4) source = 'スロット' + (active + 1) + ' 使用中';
+    if (Number.isInteger(active) && active >= 0 && active < length) source = 'スロット' + (active + 1) + ' 使用中';
     else if (active === 254) source = ['外部スプール使用中', external.material, external.colour].filter(Boolean).join(' · ');
     else if (feeder.connected === false) source = '未接続';
     else if (active === 255) source = '未装填';
     node('feederSource').textContent = source;
     node('feederSlots').hidden = feeder.connected === false;
     slots.forEach((item,index) => {
-      const slot = feeder.slots[index], selected = active === index, empty = slot.present === false;
+      const slot = feeder.slots[index] || {}, selected = active === index, empty = slot.present === false;
       item.dataset.active = selected;
       item.querySelector('strong').textContent = empty ? '空き' : slot.material || (slot.present ? '材料未登録' : '未取得');
       item.querySelector('.slot-detail').textContent = [selected && '使用中', !empty && slot.colour].filter(Boolean).join(' · ');
@@ -239,7 +246,7 @@ export const renderPrinterTelemetry = (() => {
       requestAnimationFrame(() => node('eventHistory').scrollIntoView());
     }
     renderFeeder(data?.feeder);
-    const stats = [['speedReading','speed_percent','%'],['signalReading','wifi_dbm',' dBm']];
+    const stats = [['chamberReading','chamber',' °C'],['speedReading','speed_percent','%'],['signalReading','wifi_dbm',' dBm']];
     node('instrumentStats').hidden = !stats.some(([,key]) => data && key in data);
     node('instrumentSide').hidden = !hasHistory;
     for (const [id,key,unit] of stats) {

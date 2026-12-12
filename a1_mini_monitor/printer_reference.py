@@ -226,7 +226,8 @@ def download_reference(ftp, directory, target, cancelled):
 
 
 class AutomaticReference:
-    def __init__(self, output, host, serial, code, tls, stop):
+    def __init__(self, output, host, serial, code, tls, stop, *, bed_mm=180):
+        self.bed_mm = bed_mm
         self.output, self.host, self.serial, self.code, self.tls = output, host, serial, code, tls
         self.stop = stop
         self.condition = threading.Condition()
@@ -305,6 +306,6 @@ class AutomaticReference:
                     stream, plate = next(result)
                     model_reference.build_automatic(path, stream, run=target.run, job=target.job,
                                                     filename=target.filename, total=target.total, plate=plate,
-                                                    cancelled=cancelled)
+                                                    cancelled=cancelled, bed_mm=self.bed_mm)
             if not cancelled():
                 path.replace(self.output / model_reference.AUTO_DB)

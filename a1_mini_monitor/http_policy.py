@@ -8,7 +8,7 @@ import threading
 from . import android_camera, live_camera, model_reference
 
 ADMIN_POSTS = frozenset((
-    "/start", "/stop", "/discover", "/ai-detection", "/ai-settings", "/slack-events",
+    "/printers", "/start", "/stop", "/discover", "/ai-detection", "/ai-settings", "/slack-events",
     "/slack-delivery", "/slack-bot", "/slack-bot/test", "/reference", "/reference/clear",
     live_camera.SETTINGS_PATH, android_camera.SETTINGS_PATH,
 ))
@@ -102,6 +102,21 @@ class WebHandler(BaseHTTPRequestHandler):
     timeout = 15
     server_version = "A1Monitor"
     sys_version = ""
+
+    slot = 1
+    prefix = ""
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        self.slot, self.prefix = 1, ""
+        if self.path.startswith("/p/"):
+            match = re.fullmatch(r"(/p/([2-8]))(/(?!/).*)", self.path)
+            if not match or match[3].startswith("/p/"):
+                self.send_bytes(404, b"", "text/plain")
+                return False
+            self.prefix, self.slot, self.path = match[1], int(match[2]), match[3]
+        return True
 
     def end_headers(self):
         for name, value in (

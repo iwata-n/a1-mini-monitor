@@ -47,3 +47,7 @@ input:disabled { background:#eff5f3 }
   .settingpair { grid-template-columns:minmax(0,1fr); gap:0 }
   .settings-content button:not(.search) { width:100% }
 }
+.printer-actions { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap; margin-bottom:12px }
+.printer-actions strong { color:var(--teal) }
+#modelHint, #newPrinter { margin-block:6px 16px }
+#unavailable { color:var(--red) }

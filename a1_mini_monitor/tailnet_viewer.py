@@ -39,14 +39,14 @@ class Viewer(WebHandler):
         conn = http.client.HTTPConnection("127.0.0.1", MONITOR_PORT, timeout=300 if path == "/reference" else 45)
         try:
             if body is None:
-                conn.request("GET", path)
+                conn.request("GET", self.prefix + path)
             else:
                 headers = {"Content-Type": self.headers.get_content_type(), "Origin": f"http://127.0.0.1:{MONITOR_PORT}"}
                 if path == "/reference":
                     for key in ("X-Reference-Job", "X-Reference-Plate"):
                         if key in self.headers:
                             headers[key] = self.headers[key]
-                conn.request("POST", path, body, headers)
+                conn.request("POST", self.prefix + path, body, headers)
             response = conn.getresponse()
             payload = response.read()
             if path == "/history" and response.status == 200:
@@ -70,7 +70,7 @@ class Viewer(WebHandler):
             self.problem(err.status, str(err))
 
     def do_GET(self):
-        if not self.valid_host():
+        if not self.valid_host() or (self.prefix and not self.is_owner()):
             return self.reply(403)
         if self.path == "/":
             if self.is_owner():
@@ -115,7 +115,7 @@ class Viewer(WebHandler):
         conn = http.client.HTTPConnection("127.0.0.1", MONITOR_PORT, timeout=45)
         started = False
         try:
-            conn.request("GET", self.path)
+            conn.request("GET", self.prefix + self.path)
             response = conn.getresponse()
             if response.status != 200:
                 return self.reply(404 if response.status == 404 else 502)
@@ -143,7 +143,7 @@ class Viewer(WebHandler):
             return self.reply(503)
         conn = http.client.HTTPConnection("127.0.0.1", MONITOR_PORT, timeout=5)
         try:
-            conn.request("GET", android_camera.FRAME_PATH)
+            conn.request("GET", self.prefix + android_camera.FRAME_PATH)
             with conn.getresponse() as response:
                 status = response.status
                 if status == 200 and response.headers.get_content_type() == "image/jpeg":

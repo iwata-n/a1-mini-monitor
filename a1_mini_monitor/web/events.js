@@ -51,13 +51,13 @@ function inspectionPhoto(view, url, expectedUrl) {
   missing.textContent = '表示できる判定写真がありません。';
   if (url === expectedUrl) {
     const link = document.createElement('a');
-    link.href = url;
+    link.href = '.' + url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     const image = document.createElement('img');
     image.alt = label + 'の判定写真';
     image.onerror = () => link.replaceWith(missing);
-    image.src = url;
+    image.src = '.' + url;
     link.append(image);
     figure.append(link);
   } else {
@@ -79,7 +79,7 @@ async function openInspection(event, path) {
   photos.replaceChildren();
   if (!dialog.open) dialog.showModal();
   try {
-    const response = await fetch(path, {cache:'no-store', signal:request.signal});
+    const response = await fetch('.' + path, {cache:'no-store', signal:request.signal});
     if (response.status === 404) {
       status.textContent = 'このイベントに対応する判定詳細が見つかりませんでした。';
       return;

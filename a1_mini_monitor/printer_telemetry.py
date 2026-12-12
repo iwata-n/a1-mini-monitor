@@ -1,4 +1,4 @@
-"""Display fields from this A1 mini's existing MQTT status subscription."""
+"""Display fields from a Bambu Lab printer's MQTT status subscription."""
 import math
 import re
 import time
@@ -58,10 +58,62 @@ def update_filament(profile, tray):
         profile["rgb"] = "#" + code[:6].upper() if profile["colour"] else None
 
 
+# AMS 3P uses flat tray numbers 37..43. The extruder reports the
+# same slot as packed unit and tray bytes in "snow".
+AMS_3P_ID = 33
+AMS_3P_BASE = 37
+AMS_3P_SLOTS = 7
+
+
+def mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def objects(value):
+    return (entry for entry in value if isinstance(entry, dict)) if isinstance(value, list) else ()
+
+
+def normalize_report(report, printer):
+    """Map newer packed sensor fields to the existing MQTT delta format."""
+    device = mapping(report.get("device"))
+    if not device:
+        return report
+    patch = report.copy()
+
+    def temperature(field, raw, maximum):
+        packed = integer(raw)
+        if packed is not None and 0 <= packed <= 0xffffffff:
+            patch[field + "_temper"] = number_in_range(packed & 0xffff, maximum)
+            patch[field + "_target_temper"] = number_in_range(packed >> 16, maximum)
+
+    bed = mapping(mapping(device.get("bed")).get("info"))
+    temperature("bed", bed.get("temp", device.get("bed_temp")), 160)
+    temperature("chamber", mapping(mapping(device.get("ctc")).get("info")).get("temp"), 150)
+    entries = objects(mapping(device.get("extruder")).get("info"))
+    head = next((entry for entry in entries if integer(entry.get("id")) == 0), {})
+    temperature("nozzle", head.get("temp"), 400)
+    if printer.name == "P3C" and "snow" in head:
+        value = integer(head["snow"])
+        slot = None
+        if value is not None:
+            unit, index = divmod(value, 256)
+            if unit == AMS_3P_ID and index < AMS_3P_SLOTS:
+                slot = AMS_3P_BASE + index
+            elif value in (255, 65535):
+                slot = 255
+            elif unit == 255 and 249 <= index <= 254:
+                slot = 254
+        patch["ams"] = {**mapping(report.get("ams")), "tray_now": slot}
+    return patch
+
+
 class Feeder:
-    def __init__(self):
+    def __init__(self, rack=False):
+        self.unit = AMS_3P_ID if rack else 0
+        self.base = AMS_3P_BASE if rack else 0
+        self.count = AMS_3P_SLOTS if rack else 4
         self.connected = self.active = None
-        self.slots = [{} for _ in range(4)]
+        self.slots = [{} for _ in range(self.count)]
         self.external = {}
 
     def update(self, report):
@@ -71,25 +123,33 @@ class Feeder:
         if not isinstance(ams, dict):
             return
         units = ams.get("ams")
-        unit = next((u for u in units if isinstance(u, dict) and integer(u.get("id", 0)) == 0),
+        unit = next((u for u in units if isinstance(u, dict) and integer(u.get("id", 0)) == self.unit),
                     None) if isinstance(units, list) else None
         attached = bitmap(ams.get("ams_exist_bits"))
-        if attached is not None:
+        if self.unit:
+            if unit is not None:
+                self.connected = True
+            elif attached is not None:
+                self.connected = bool(attached & (1 << self.unit))
+        elif attached is not None:
             self.connected = bool(attached & 1)
         elif unit is not None:
             self.connected = True
         if "tray_now" in ams:
             active = integer(ams["tray_now"])
-            self.active = active if active in (0, 1, 2, 3, 254, 255) else None
+            if active in range(self.base, self.base + self.count):
+                self.active = active - self.base
+            else:
+                self.active = active if active in (254, 255) else None
         if self.connected is False:
-            self.slots = [{} for _ in range(4)]
-            if self.active in range(4):
+            self.slots = [{} for _ in range(self.count)]
+            if self.active in range(self.count):
                 self.active = None
             return
         occupied = bitmap(ams.get("tray_exist_bits"))
         if occupied is not None:
             for index, slot in enumerate(self.slots):
-                if occupied & (1 << index):
+                if occupied & (1 << (self.base + index)):
                     slot["present"] = True
                 else:
                     self.slots[index] = {"present": False}
@@ -97,9 +157,9 @@ class Feeder:
         if isinstance(trays, list):
             for tray in trays:
                 index = integer(tray.get("id")) if isinstance(tray, dict) else None
-                if index in range(4) and self.slots[index].get("present") is not False:
+                if index in range(self.count) and self.slots[index].get("present") is not False:
                     update_filament(self.slots[index], tray)
-        if self.active in range(4) and self.slots[self.active].get("present") is False:
+        if self.active in range(self.count) and self.slots[self.active].get("present") is False:
             self.active = None
 
     def snapshot(self):
@@ -110,11 +170,13 @@ class Feeder:
 class PrinterTelemetry:
     """Keep current instruments scoped to this connection and feed the printer's history."""
     TEMPERATURES = {
+        "chamber_temper": ("chamber", 150),
         "nozzle_temper": ("nozzle", 400), "nozzle_target_temper": ("nozzle_target", 400),
         "bed_temper": ("bed", 160), "bed_target_temper": ("bed_target", 160),
     }
 
-    def __init__(self, history=None):
+    def __init__(self, history=None, *, rack=False):
+        self.rack = rack
         self.values = {}
         self.feeder = None
         self.history = history if history is not None else TelemetryHistory()
@@ -148,7 +210,7 @@ class PrinterTelemetry:
             self.values["wifi_dbm"] = dbm if dbm is not None and -127 <= dbm < 0 else None
         if isinstance(patch.get("ams"), dict) or isinstance(patch.get("vt_tray"), dict):
             if self.feeder is None:
-                self.feeder = Feeder()
+                self.feeder = Feeder(self.rack)
             self.feeder.update(patch)
         if not self.values and self.feeder is None:
             return None

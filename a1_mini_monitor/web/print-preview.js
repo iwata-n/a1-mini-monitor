@@ -42,7 +42,7 @@
 
   async function load(operation, expectedKey) {
     try {
-      const response = await fetch('/reference/preview', {signal: operation.signal});
+      const response = await fetch('./reference/preview', {signal: operation.signal});
       if (response.status === 409) {
         if (request === operation) status.textContent = '現在のジョブを確認しています…';
         return;

@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageChops
 from .print_geometry import FEATURES, MAX_GCODE, MAX_PAYLOAD, preview_payload, root_path
 
 MAX_UPLOAD = 96 * 1024 * 1024
-SIZE = 360  # A1 mini bed, two pixels per mm
+SIZE = 360  # square layer preview, scaled to the configured bed
 DB = "model-reference.sqlite"
 AUTO_DB = "printer-model-reference.sqlite"
 ARGS = re.compile(rb"([XYEIJR])\s*(-?(?:\d+(?:\.\d*)?|\.\d+))")
@@ -118,7 +118,8 @@ def arc_points(start, end, args, clockwise):
                        cy+radius*math.sin(first+sign*angle*i/steps)) for i in range(1, steps)] + [end]
 
 
-def slice_layers(stream, db, cancelled=lambda: False):
+def slice_layers(stream, db, cancelled=lambda: False, *, bed_mm=180):
+    scale = SIZE / bed_mm
     total = None
     n = 0
     remaining = at_start = height = None
@@ -192,7 +193,7 @@ def slice_layers(stream, db, cancelled=lambda: False):
                     points = [(x,y),(nx,ny)]
                     if cmd in (b"G2", b"G3"):
                         points = arc_points(points[0], points[1], a, cmd == b"G2")
-                    pen.line([(2*px, SIZE-1-2*py) for px,py in points], fill=255)
+                    pen.line([(scale*px, SIZE-1-scale*py) for px,py in points], fill=255)
                 x, y = nx, ny
     if not n or (total is not None and n != total):
         raise ValueError("G-codeの層情報を照合できません。Bambu Studioで対象プレートを書き出してください。")
@@ -202,7 +203,7 @@ def slice_layers(stream, db, cancelled=lambda: False):
     return n
 
 
-def register(output, data, job, plate):
+def register(output, data, job, plate, *, bed_mm=180):
     """Keep untrusted archive parsing out of the process serving printer status."""
     if not job.strip() or len(job) > 192 or not key(job) or re.fullmatch(r"plate_\d+", key(job)):
         raise ValueError("プリンターに表示される固有のジョブ名を入力してください。")
@@ -218,7 +219,7 @@ def register(output, data, job, plate):
         try:
             worker = subprocess.run(
                 [sys.executable, "-m", "a1_mini_monitor.model_reference", str(source), str(path)],
-                input=json.dumps(dict(job=job.strip(), plate=plate)).encode(),
+                input=json.dumps(dict(job=job.strip(), plate=plate, bed_mm=bed_mm)).encode(),
                 capture_output=True, timeout=120,
             )
         except subprocess.TimeoutExpired:
@@ -232,7 +233,7 @@ def register(output, data, job, plate):
         return result
 
 
-def build_registration(source, path, job, plate):
+def build_registration(source, path, job, plate, bed_mm=180):
     try:
         with ZipFile(source) as z, closing(sqlite3.connect(path)) as db:
             db.execute("pragma max_page_count=65536")
@@ -271,7 +272,7 @@ def build_registration(source, path, job, plate):
                 if z.getinfo(gcode).file_size > MAX_GCODE:
                     raise ValueError("G-codeは展開後256 MiBまでです。")
                 with z.open(gcode) as stream:
-                    layers = slice_layers(stream, db)
+                    layers = slice_layers(stream, db, bed_mm=bed_mm)
             if not layers:
                 preview, kind = project_view(z, plate, instances, root)
                 if not preview and not instances:
@@ -294,11 +295,11 @@ def build_registration(source, path, job, plate):
     return info
 
 
-def build_automatic(path, stream, *, run, job, filename, total, plate, cancelled):
+def build_automatic(path, stream, *, run, job, filename, total, plate, cancelled, bed_mm=180):
     with closing(sqlite3.connect(path)) as db:
         db.execute("create table layers(n integer primary key, z real, remaining real, image blob)")
         db.execute("create table project(info text, image blob)")
-        layers = slice_layers(stream, db, cancelled)
+        layers = slice_layers(stream, db, cancelled, bed_mm=bed_mm)
         if layers != total:
             raise ValueError("予定経路とプリンターの全層数が一致しません。")
         info = dict(job=job, plate=plate, objects=0, layers=layers, view="", source="printer",

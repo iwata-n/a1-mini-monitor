@@ -1,4 +1,4 @@
-"""Track one printer's print completion, cooling and active AMS Lite slot."""
+"""Track one printer's print completion, cooling and active AMS slot."""
 import http.client
 import json
 import math
@@ -9,12 +9,16 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 from .preferences import post_text
-from .printer_telemetry import PrinterTelemetry, colour_name, integer
+from .printers import select
+from .printer_telemetry import (AMS_3P_BASE, AMS_3P_ID, AMS_3P_SLOTS, PrinterTelemetry, colour_name,
+                                integer, mapping, objects)
 from .slack_bot import deliver_bot
 
 
 def source(report):
-    tray = integer((report.get("ams") or {}).get("tray_now"))
+    tray = integer(mapping(report.get("ams")).get("tray_now"))
+    if tray in range(AMS_3P_BASE, AMS_3P_BASE + AMS_3P_SLOTS):
+        return f"スロット{tray - AMS_3P_BASE + 1}"
     if tray is not None and 0 <= tray < 4:
         return f"スロット{tray + 1}"
     if tray == 254:
@@ -23,20 +27,23 @@ def source(report):
 
 
 def filament_info(report):
-    ams = report.get("ams") or {}
+    ams = mapping(report.get("ams"))
     active = integer(ams.get("tray_now"))
     if active == 254:
-        tray = report.get("vt_tray") or {}
+        tray = mapping(report.get("vt_tray"))
+    elif active in range(AMS_3P_BASE, AMS_3P_BASE + AMS_3P_SLOTS):
+        tray = next((t for unit in objects(ams.get("ams")) if integer(unit.get("id")) == AMS_3P_ID
+                     for t in objects(unit.get("tray")) if integer(t.get("id")) == active - AMS_3P_BASE), {})
     elif active in range(4):
-        tray = next((t for unit in ams.get("ams", []) if integer(unit.get("id", 0)) == 0
-                     for t in unit.get("tray", []) if integer(t.get("id")) == active), {})
+        tray = next((t for unit in objects(ams.get("ams")) if integer(unit.get("id", 0)) == 0
+                     for t in objects(unit.get("tray")) if integer(t.get("id")) == active), {})
     else:
         return {}
     return {k: v for k, v in (("colour", colour_name(tray.get("tray_color"))),
                               ("material", tray.get("tray_type"))) if isinstance(v, str) and v.strip()}
 
 
-def progress(report, last_source=None, filament=None):
+def progress(report, last_source=None, filament=None, *, feeder_label="AMS Lite"):
     layer = integer(report.get("layer_num"))
     total = integer(report.get("total_layer_num"))
     minutes = integer(report.get("mc_remaining_time"))
@@ -47,7 +54,7 @@ def progress(report, last_source=None, filament=None):
     if last_source:
         feeder = "最終使用 " + last_source
     if not feeder:
-        feeder = "未装填" if integer((report.get("ams") or {}).get("tray_now")) == 255 else "不明"
+        feeder = "未装填" if integer(mapping(report.get("ams")).get("tray_now")) == 255 else "不明"
     if filament is None:
         filament = filament_info(report)
     description = " ".join(filament[k] for k in ("colour", "material") if filament.get(k))
@@ -57,7 +64,7 @@ def progress(report, last_source=None, filament=None):
     name = " ".join(str(report.get("subtask_name") or filename or "不明").split())
     percent = integer(report.get("mc_percent"))
     percent_text = f"{percent}%" if percent is not None and percent <= 100 else "不明"
-    return f"ジョブ {name} · 進捗 {percent_text}\n層 {layer if layer is not None else '不明'}／{total or '不明'} · 残り {remaining} · AMS Lite {feeder}"
+    return f"ジョブ {name} · 進捗 {percent_text}\n層 {layer if layer is not None else '不明'}／{total or '不明'} · 残り {remaining} · {feeder_label} {feeder}"
 
 
 def temperature(value):
@@ -147,10 +154,10 @@ class PrintStart:
 
 class PrintProgress:
     """Merge MQTT deltas for the current job, keeping the ETA tied to a time report."""
-    def __init__(self, history=None):
+    def __init__(self, history=None, *, rack=False):
         self.job = {}
         self.values = {}
-        self.instruments = PrinterTelemetry(history)
+        self.instruments = PrinterTelemetry(history, rack=rack)
         self.reported_mode = None
         self.has_run = self.paused = False
 
@@ -230,6 +237,7 @@ class PrintEvents:
         self.output = output
         self.path = output / ("events-" + serial.upper() + ".json")
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.printer = select(serial, prefs.printer_model)
         self.prefs, self.webhook = prefs, webhook
         self.capture, self.cancelled, self.status = capture, cancelled, status
         self.photo_revision = photo_revision
@@ -244,7 +252,7 @@ class PrintEvents:
     def notify(self, title, stamp, body, photo=None, photo_cancelled=lambda: False):
         if photo is not None and photo_cancelled():
             photo = None
-        message = f"A1 mini · {title}\n{stamp}\n{body}"
+        message = f"{self.printer.name} · {title}\n{stamp}\n{body}"
         entry = {"event": title, "time": stamp, "body": body}
         try:
             if self.prefs.slack_transport == "bot":
@@ -291,7 +299,7 @@ class PrintEvents:
                     s.update(slot=slot, filament=info)
                     self.save()
                 if switched and event in self.prefs.notifications:
-                    self.notify("フィラメント使用先", stamp, progress(report, filament=info))
+                    self.notify("フィラメント使用先", stamp, progress(report, filament=info, feeder_label=self.printer.feeder_label))
             return
         if not s:
             return
@@ -301,7 +309,8 @@ class PrintEvents:
             return
         if mode == "FINISH" and not s["finished"]:
             finish_report = {**report, **previous, **identity}
-            s.update(finished=True, finish_time=stamp, details=progress(finish_report, s["slot"], s.get("filament")),
+            s.update(finished=True, finish_time=stamp, details=progress(
+                         finish_report, s["slot"], s.get("filament"), feeder_label=self.printer.feeder_label),
                      finish_attempted="finish" not in self.prefs.notifications,
                      photo="finish-" + uuid4().hex + ".jpg")
             self.save()
