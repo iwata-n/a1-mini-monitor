@@ -5,6 +5,7 @@
   if (image) {
     const tile = document.getElementById('androidCameraTile');
     const status = document.getElementById('androidCameraStatus');
+    const setup = document.getElementById('androidSetup');
     let frameUrl;
     function show(text, frame) {
       if (status.textContent !== text) status.textContent = text;
@@ -18,8 +19,13 @@
       try {
         if (document.hidden) return;
         const response = await fetch('/android-camera.jpg', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+        if (document.hidden) return;
         tile.dataset.configured = String(response.status !== 404);
-        if (response.status === 200) show('受信中', await response.blob());
+        if (setup) setup.hidden = response.status !== 404;
+        if (response.status === 200) {
+          const frame = await response.blob();
+          if (!document.hidden) show('受信中', frame);
+        }
         else if (response.status === 404) show('未設定');
         else if (response.status === 202) show('Androidカメラに接続中…');
         else show('映像を取得できません。再接続中…');
@@ -29,6 +35,9 @@
         setTimeout(refresh, 2000);
       }
     }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) show('映像の更新を休止中です。');
+    });
     refresh();
   }
 

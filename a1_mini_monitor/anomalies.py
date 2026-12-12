@@ -148,4 +148,4 @@ def gallery(output):
     content = '<div class="photo-grid">' + "".join(cards) + '</div>' if cards else (
         '<p class="gallery-empty">異常の疑いを検知した写真はまだありません。</p>'
     )
-    return '<main class="gallery-page"><h1>異常検知の写真</h1>' + content + '</main><script>poll(showPhase);</script>'
+    return '<main class="gallery-page"><h1>異常検知の写真</h1>' + content + '</main>'

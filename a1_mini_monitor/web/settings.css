@@ -1,0 +1,49 @@
+.settings-page {
+  max-width:1010px; display:grid; grid-template-columns:210px minmax(0,1fr);
+  gap:18px 32px; align-items:start;
+}
+.settings-page h1 { grid-column:1/-1 }
+.settings-nav { display:grid; gap:5px }
+.settings-nav a {
+  color:var(--gray); font-weight:650; text-decoration:none; padding:10px 14px; border-radius:8px;
+}
+.settings-nav a:hover,.settings-nav a[aria-current] { background:#d9eee6; color:#00654f }
+.settings-content { min-width:0; display:grid; gap:16px; --pad:clamp(16px,3vw,26px) }
+.settings-content section { padding:var(--pad); overflow-wrap:anywhere }
+.settings-content h2 {
+  margin-bottom:20px; border-bottom:1px solid var(--line); padding-bottom:14px; font-size:1.22rem;
+}
+.formhead { display:flex; align-items:center; gap:8px; justify-content:space-between; margin-bottom:16px }
+.formhead h2 { margin:0; padding:0; border:0 }
+label,legend { display:block; font-weight:650; margin:0 0 6px; font-size:.93rem }
+fieldset { min-width:0; padding:0; margin:0; border:0 }
+legend { margin-bottom:10px }
+input:not([type=checkbox]),select {
+  width:100%; min-width:0; height:46px; padding:8px 11px; border-radius:8px;
+  border:1px solid #98ada7; background:white; margin-bottom:18px;
+}
+input:disabled { background:#eff5f3 }
+.check { display:flex; align-items:center; gap:10px; font-weight:500; min-height:38px; cursor:pointer }
+.check input { flex:none; width:19px; height:19px; margin:0; accent-color:var(--teal) }
+.settingpair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px }
+.settingpair>div { min-width:0 }
+.settings-content p,.settings-content ol { font-size:.9rem; color:var(--gray) }
+.settings-content p[role=status]:not(:empty),.note { background:var(--soft); padding:12px; border-radius:8px }
+.settings-content p:empty { margin:0 }
+.settings-content summary { min-height:44px }
+.settings-content button { margin-block:6px; min-height:44px }
+#locked button { display:block; margin-top:16px }
+#bot,#deliverySettings { margin-top:18px; padding-top:16px; border-top:1px solid var(--line) }
+#bot ol { padding-left:20px }
+#bot li { margin-block:8px }
+#codeHint,#apiHint,#androidCameraHint { margin:-10px 0 18px; font-size:.82rem }
+#discovery { color:var(--gray); margin-bottom:16px; font-size:.87rem }
+#choices { display:grid; gap:5px }
+.candidate { text-align:left; background:var(--mint); color:var(--teal); overflow-wrap:anywhere }
+@media (max-width:740px) {
+  .settings-page { grid-template-columns:minmax(0,1fr); gap:12px }
+  .settings-nav { display:flex; flex-wrap:wrap; font-size:.88rem; gap:3px }
+  .settings-nav a { padding:10px 9px }
+  .settingpair { grid-template-columns:minmax(0,1fr); gap:0 }
+  .settings-content button:not(.search) { width:100% }
+}

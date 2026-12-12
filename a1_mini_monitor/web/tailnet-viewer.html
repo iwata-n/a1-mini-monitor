@@ -1,70 +1,22 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>A1 mini 造形監視</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABlBMVEUAgFv///8IM6fsAAAARElEQVR42mNgQAWMjAz4wagCGinAVI8swggCOBUwMmKVhyhgxCWLJMeI0414ZBmJkWXAazEuj6OYi10B/qAbTVHUUQAACU4Ag8FwoRsAAAAASUVORK5CYII=">
-<style>
-*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;background:#f4f7f5;color:#19382c;margin:0}
-main{max-width:54rem;margin:auto;padding:1.5rem 1rem}header{display:flex;justify-content:space-between;align-items:center;gap:1rem}
-h1{font-size:1.55rem}h2{font-size:1.1rem;margin:0 0 .6rem}section{background:white;padding:1rem 1.25rem;margin:1rem 0;border:1px solid #d6e3da;border-radius:.6rem}
-img{width:100%;height:auto;border-radius:.3rem}p{margin:.4rem 0}small{color:#4e6658}
-</style><header class="guest-header"><strong>A1 mini</strong><span id="phase" role="status">接続中</span></header>
-<main class="monitor-dashboard"><section class="camera-card"><div class="camera-head"><h1>ライブカメラ</h1></div>
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/telemetry.css"><header><div class="topbar"><a class="brand" href="/" aria-label="A1 mini 監視画面">
+<svg aria-hidden="true" viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+<path d="m16 3 12 6.5-12 6.6L4 9.5Z" fill="#99ecc6"/><path d="M4 10v12.5L16 29l12-6.5V10M16 16v13M4 16l12 6.5L28 16"/></svg>A1 mini</a><nav class="topnav" aria-label="メインメニュー"><a href="#printerData">本体データ</a><a href="#eventHistory">印刷履歴</a></nav><span class="read-only">閲覧専用</span><span id="phase" class="status" role="status">接続中</span></div></header>
+<main class="monitor-dashboard">
+<section class="job-card" aria-label="印刷状況"></section>
+<section class="camera-card"><div class="camera-head"><h1>ライブカメラ</h1></div>
 <div class="camera-views">
-<div class="preview"><h2>A1 mini（内蔵） <small id="builtinCameraMode"></small></h2><img id="camera" alt="A1 miniのライブ映像" hidden><p id="cameraStatus" role="status">接続中…</p></div>
+<div class="preview" id="preview"><h2>内蔵カメラ <small id="builtinCameraMode"></small></h2><button class="camera-zoom" type="button" disabled aria-haspopup="dialog" aria-label="内蔵カメラを拡大"><img id="camera" alt="A1 miniのライブ映像" hidden><span class="zoom-glyph" aria-hidden="true">⛶</span></button><p id="cameraStatus" role="status">接続中…</p></div>
 <!--android-camera-->
 </div>
 <div class="instrument-jump"><a href="#printerData">本体データへ ↓</a></div></section>
-<div class="job-rail"><section class="job-card" aria-label="印刷状況"></section>
-<section class="inspection-card"><h2>造形チェック</h2><p id="verdict" role="status"></p><details id="inspectionDetail" hidden><summary>確認の詳細</summary><p id="reason"></p><p id="progress"></p></details><small id="timing"></small></section></div>
-<!--printer-telemetry-->
+
+<section class="inspection-card"><h2>造形チェック</h2><p id="verdict" role="status"></p><small id="timing"></small></section>
+<!--telemetry-->
+<!--camera-dialog-->
 </main>
-<script>
-const el = id => document.getElementById(id);
-const img = el('camera');
-const phases = {checking:'確認中',waiting:'監視中',stopping:'停止処理中',stopped:'停止中'};
-const events = {startup_wait:'造形開始の確認中',idle:'印刷待ち',quality_skip:'鮮明な写真を待っています',analysis_error:'AI判定エラー',printer_error:'プリンター接続エラー',job_changed:'次の印刷を検出',cancelled:'監視停止',recheck_blocked:'本体の状態を確認中',recheck_ended:'自動再確認を終了'};
-const verdicts = {ok:'異常の兆候なし',suspect:'異常の疑い',unclear:'判定困難'};
-const clock = date => new Date(date).toLocaleTimeString('ja-JP');
-img.onerror = () => {img.removeAttribute('src');img.hidden=true;el('cameraStatus').textContent='映像に再接続しています…';};
-function clearCamera() {img.hidden=true;img.removeAttribute('src');}
-window.addEventListener('pagehide', clearCamera);
-async function refresh(){
-  try {
-    const response = await fetch(document.hidden ? '/status' : '/status?camera=1',{cache:'no-store'});
-    if (!response.ok) throw Error();
-    const s = await response.json(), p=s.preview, r=s.last || {};
-    const job = s.print_progress || {};
-    renderPrinterTelemetry(job, s.phase, s.print_history, s.history_id);
-    el('phase').textContent=phases[s.phase] || s.phase;
-    const off = s.builtin_camera_enabled === false;
-    el('builtinCameraMode').textContent = off ? 'OFF' : s.builtin_camera_enabled === true ? 'ON' : '印刷中のみ';
-    if (p?.state==='ready' && !off && !document.hidden) {
-      if (img.getAttribute('src')!==p.url) img.src=p.url;
-      img.hidden=false;
-      el('cameraStatus').textContent=(job.state==='PAUSE'?'印刷一時停止中 · ':'')+'最終受信 '+clock(p.time);
-    } else {
-      clearCamera();
-      const messages = {error:'カメラに再接続しています…', connecting:'カメラに接続しています…',
-        offline:'プリンターの接続を待っています。'};
-      el('cameraStatus').textContent=off ? 'AI判定と完了写真を休止しています。' :
-        s.phase==='stopped' ? '監視停止中です。' : messages[p?.state] || '印刷開始を待っています。';
-    }
-    const result=r.event==='idle' && r.printer_state==='PAUSE' ? '印刷一時停止中' : verdicts[r.verdict] || events[r.event] || '確認待ち';
-    el('verdict').textContent=r.resume_confirmed === undefined
-      ? (r.recheck && r.event!=='recheck_ended' ? '再確認 · ' : '') + result : r.action_status;
-    el('reason').textContent=[r.reason,r.resume_confirmed === undefined && r.action_status].filter(Boolean).join('\n');
-    el('progress').textContent=r.progress ? '判定時点 · '+r.progress : '';
-    const alert=Boolean(r.verdict==='suspect'||['analysis_error','printer_error'].includes(r.event)||r.resume_confirmed===false);
-    el('verdict').dataset.tone=alert?'alert':r.verdict==='ok'?'ok':'neutral';
-    const detail=el('inspectionDetail'), key=(r.time||'')+String(alert);
-    detail.hidden=!r.progress&&!r.reason&&!r.action_status;
-    if(detail.dataset.key!==key){detail.open=alert;detail.dataset.key=key;}
-    const aiStatus = s.ai_enabled === false ? 'AI異常検知 OFF' : off ? 'AI判定休止中' : '監視間隔 '+s.minutes+'分';
-    el('timing').textContent=[r.time && '最終確認 '+clock(r.time),s.next_check && (s.recheck_pending ? '異常の再確認 ' : '次回確認 ')+clock(s.next_check * 1000),aiStatus].filter(Boolean).join(' · ');
-  } catch {
-    clearCamera();el('builtinCameraMode').textContent='';el('cameraStatus').textContent='監視サービスに再接続しています…';
-    el('phase').textContent='監視サービスに再接続中';renderPrinterTelemetry({},'offline');
-  }
-  finally {setTimeout(refresh,2000);}
-}
-refresh();
-</script></html>
+<script type="module" src="/viewer.js"></script></html>

@@ -5,42 +5,29 @@ import threading
 import time
 import webbrowser
 from urllib.parse import unquote
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import anomalies, model_reference
-from . import android_camera, live_camera
-from .slack_bot import deliver_bot, save_token
+from . import android_camera, anomalies, live_camera, model_reference, pages
 from .discovery import discover
+from .http_policy import MonitorServer, RequestError, WebHandler, json_object, allowed_fetch, single_header
+from .private_files import read_photo
 from .session import MonitorSession
-from .preferences import NOTIFICATION_EVENTS
-from .resources import WEB_DIR
+from .slack_bot import deliver_bot, save_token
+
+HTML = "text/html; charset=utf-8"
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(WebHandler):
     preview_slots = threading.BoundedSemaphore(2)
+    reference_lock = threading.Lock()
 
     def reply(self, status, data, mime="application/json"):
         if mime == "application/json":
             data = json.dumps(data, ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        if self.path == android_camera.FRAME_PATH:
-            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def reply_page(self, title, fragment):
-        shell = (WEB_DIR / "shell.html").read_text(encoding="utf-8")
-        html = shell.replace("<!--page-title-->", title).replace("<!--page-->", fragment)
-        self.reply(200, html.encode(), "text/html; charset=utf-8")
+        self.send_bytes(status, data, mime)
 
     def local_host(self):
-        return self.headers.get("Host") in {f"127.0.0.1:{self.server.server_port}",
-                                           f"localhost:{self.server.server_port}"}
+        port = self.server.server_port
+        return single_header(self.headers, "Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     def reply_status(self, *, view_camera=False):
         session = self.server.session
@@ -59,14 +46,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local_host():
             return self.reply(403, {})
-        if self.path in (model_reference.PREVIEW_SCRIPT, android_camera.SCRIPT_PATH):
-            script = (WEB_DIR / self.path.lstrip("/")).read_bytes()
-            return self.reply(200, script, "text/javascript; charset=utf-8")
+        if self.path == "/":
+            return self.reply(200, pages.dashboard(owner=True), HTML)
+        if self.path in ("/settings", "/slack-bot"):
+            return self.reply(200, pages.settings(), HTML)
+        if not allowed_fetch(self.headers):
+            return self.reply(403, {})
+        if self.path in pages.PUBLIC_ASSETS | pages.OWNER_ASSETS:
+            return self.reply(200, *pages.asset(self.path))
         if self.path == android_camera.SETTINGS_PATH:
             return self.reply(200, self.server.session.android_camera.settings())
         if self.path == android_camera.FRAME_PATH:
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
             status, frame = self.server.session.android_camera.get_frame()
             self.connection.settimeout(5)
             try:
@@ -74,8 +64,6 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return
         if self.path == model_reference.PREVIEW_URL:
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
             if not self.preview_slots.acquire(blocking=False):
                 return self.reply(503, {})
             try:
@@ -85,37 +73,17 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 self.preview_slots.release()
         if self.path == "/reference/current":
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
             session = self.server.session
             with session.lock:
                 progress = session.print_progress
             return self.reply(200, model_reference.dashboard_view(session.args.output, progress))
         if self.path == "/reference":
             return self.reply(200, {"reference": model_reference.lookup(self.server.session.args.output)})
-        if self.path in ("/", "/settings", "/slack-bot"):
-            page = "monitor.html" if self.path == "/" else "settings.html"
-            options = "".join(f'<label class="check"><input type="checkbox" name="notification" value="{key}">{label}</label>'
-                              for key, label in NOTIFICATION_EVENTS.items())
-            fragment = (WEB_DIR / page).read_text(encoding="utf-8").replace("<!--notification-options-->", options)
-            if page == "monitor.html":
-                fragment = fragment.replace("<!--printer-telemetry-->", (WEB_DIR / "telemetry.html").read_text(encoding="utf-8"))
-                fragment = fragment.replace("<!--print-preview-->", (WEB_DIR / "print-preview.html").read_text(encoding="utf-8"))
-                fragment = fragment.replace("<!--android-camera-->", (WEB_DIR / "android-camera.html").read_text(encoding="utf-8"))
-            else:
-                camera_settings = (WEB_DIR / "android-camera-settings.html").read_text(encoding="utf-8")
-                fragment = fragment.replace("</main>", camera_settings + "</main>", 1)
-            title = "造形監視" if self.path == "/" else "設定"
-            return self.reply_page(title, fragment)
         if self.path == "/status":
             return self.reply_status()
         if self.path == live_camera.VIEW_STATUS_PATH:
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
             return self.reply_status(view_camera=True)
         if self.path == "/history":
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
             session = self.server.session
             with session.lock:
                 history = session.history
@@ -123,50 +91,50 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"id": history.id, "end": now, "readings": history.snapshot(now, extended=True)})
         if self.path.startswith("/inspection-events/"):
             return self.inspection_event()
-        if self.path == "/anomalies" or self.path.startswith("/anomalies/"):
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
-            output = self.server.session.args.output
-            if self.path == "/anomalies":
-                return self.reply_page("異常検知の写真", anomalies.gallery(output))
-            name = self.path.removeprefix("/anomalies/")
-            if anomalies.PHOTO_NAME.fullmatch(name):
-                path = output / "anomalies" / name
-                if not path.exists():
-                    path, _ = anomalies.evidence(output).get(name, (None, ""))
-                if path and not path.is_symlink() and path.is_file():
-                    try:
-                        image = path.read_bytes()
-                    except FileNotFoundError:
-                        return self.reply(404, {})
-                    return self.reply(200, image, "image/jpeg")
-            return self.reply(404, {})
+        if self.path == "/anomalies":
+            return self.reply(200, pages.shell("異常検知の写真", anomalies.gallery(self.server.session.args.output)), HTML)
+        if self.path.startswith("/anomalies/"):
+            return self.anomaly_photo(self.path.removeprefix("/anomalies/"))
         if self.path.startswith("/camera/"):
-            if self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.reply(403, {})
-            live = self.server.session.live
-            if live is None or live.snapshot().get("url") != self.path:
-                return self.reply(404, {})
-            self.send_response(200)
-            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=a1frame")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            self.end_headers()
-            self.connection.settimeout(10)
-            try:
-                for frame in live.frames(self.path, cancelled=lambda: not live.view_active(self.path)):
-                    if not live.view_active(self.path):
-                        break
-                    self.wfile.write(f"--a1frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n".encode())
-                    self.wfile.write(frame)
-                    self.wfile.write(b"\r\n")
-                self.wfile.write(b"--a1frame--\r\n")
-            except OSError:
-                pass  # The viewer disconnected or stopped reading.
-            return
+            return self.stream_camera()
         if self.path == "/favicon.ico":
             return self.reply(204, b"", "image/x-icon")
         self.reply(404, {})
+
+    def anomaly_photo(self, name):
+        if not anomalies.PHOTO_NAME.fullmatch(name):
+            return self.reply(404, {})
+        output = self.server.session.args.output
+        path = output / "anomalies" / name
+        try:
+            if not path.exists():
+                path, _ = anomalies.evidence(output).get(name, (None, ""))
+            if path is None:
+                return self.reply(404, {})
+            data = read_photo(output, path)
+        except OSError:
+            return self.reply(404, {})
+        return self.reply(200, data, "image/jpeg")
+
+    def stream_camera(self):
+        live = self.server.session.live
+        if live is None or live.snapshot().get("url") != self.path:
+            return self.reply(404, {})
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=a1frame")
+        self.end_headers()
+        self.connection.settimeout(10)
+        try:
+            for frame in live.frames(self.path, cancelled=lambda: not live.view_active(self.path)):
+                if not live.view_active(self.path):
+                    break
+                self.wfile.write(f"--a1frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n".encode())
+                self.wfile.write(frame)
+                self.wfile.write(b"\r\n")
+            self.wfile.write(b"--a1frame--\r\n")
+        except OSError:
+            pass  # The viewer disconnected or stopped reading.
+        return
 
     def reply_print_preview(self):
         session = self.server.session
@@ -205,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {})
             if image:
                 photo = anomalies.inspection_file(session.args.output, record, android=image == "android-photo")
-                return self.reply(200, photo.read_bytes(), "image/jpeg") if photo else self.reply(404, {})
+                return self.reply(200, read_photo(session.args.output, photo), "image/jpeg") if photo else self.reply(404, {})
             photo = anomalies.inspection_file(session.args.output, record)
             android_photo = anomalies.inspection_file(session.args.output, record, android=True)
         except FileNotFoundError:
@@ -221,100 +189,85 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, detail)
 
     def do_POST(self):
-        if not self.local_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
-            return self.reply(403, {"error": "設定画面から操作してください。"})
-        if self.path == "/reference":
-            if self.headers.get_content_type() != "application/octet-stream":
-                return self.reply(415, {})
-            lengths = self.headers.get_all("Content-Length") or []
-            if (self.headers.get("Transfer-Encoding") or len(lengths) != 1 or not lengths[0].isdecimal()
-                    or len(lengths[0]) > 9 or not 0 < int(lengths[0]) <= model_reference.MAX_UPLOAD):
-                return self.reply(413, {"error": "3MFは96 MiBまでです。"})
-            if not self.server.reference_lock.acquire(blocking=False):
-                return self.reply(409, {"error": "別の3MFを解析中です。"})
-            try:
-                data = self.rfile.read(int(lengths[0]))
-                info = model_reference.register(self.server.session.args.output, data,
-                        unquote(self.headers.get("X-Reference-Job", "")), int(self.headers.get("X-Reference-Plate", "1")))
-                return self.reply(200, {"reference": info})
-            except (ValueError, OSError) as err:
-                return self.reply(400, {"error": str(err)})
-            finally:
-                self.server.reference_lock.release()
-        if self.headers.get_content_type() != "application/json":
-            return self.reply(415, {})
+        if not self.local_host():
+            return self.reply(403, {})
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 2048:
-                return self.reply(400, {"error": "入力内容を確認してください。"})
-            data = json.loads(self.rfile.read(length))
-            if self.path == android_camera.SETTINGS_PATH:
-                url = data.get("url") if isinstance(data, dict) else None
-                return self.reply(200, self.server.session.android_camera.configure(url))
-            if self.path == "/reference/clear":
-                with self.server.reference_lock:
-                    (self.server.session.args.output / model_reference.DB).unlink(missing_ok=True)
-                return self.reply(200, {"reference": None})
-            if self.path == "/slack-events":
-                selected = data.get("notifications") if isinstance(data, dict) else None
-                return self.reply(200, {"notifications": self.server.session.update_notifications(selected)})
-            if self.path in ("/ai-settings", "/slack-delivery"):
-                if not isinstance(data, dict):
-                    raise ValueError("設定を確認してください。")
-                if self.path == "/ai-settings":
-                    self.server.session.update_ai_settings(data)
-                else:
-                    self.server.session.update_slack_delivery(data)
-                return self.reply(200, {})
-            if self.path == "/ai-detection":
-                enabled = data.get("ai_enabled") if isinstance(data, dict) else None
-                self.server.session.update_ai_detection(enabled)
-                return self.reply_status()
-            if self.path == live_camera.SETTINGS_PATH:
-                enabled = data.get("builtin_camera_enabled") if isinstance(data, dict) else None
-                self.server.session.update_builtin_camera(enabled)
-                return self.reply_status()
-            if self.path == "/slack-bot":
-                name = save_token(data.get("token") if isinstance(data, dict) else None)
-                return self.reply(200, {"bot": name})
-            if self.path == "/slack-bot/test":
-                if data != {}:
-                    return self.reply(400, {"error": "テスト投稿の内容は固定です。"})
-                link = deliver_bot("A1 mini 造形監視Botの接続テストです。")
-                return self.reply(200, {"permalink": link})
-            if self.path == "/discover":
-                if not self.server.discovery_lock.acquire(blocking=False):
-                    return self.reply(409, {"error": "別の画面で検索中です。少し待って再検索してください。"})
-                try:
-                    printers = discover()
-                except OSError:
-                    return self.reply(503, {"error": "LAN検索を開始できません。ネットワークへのアクセスを確認してください。"})
-                finally:
-                    self.server.discovery_lock.release()
-                return self.reply(200, {"printers": printers})
-            if self.path == "/start":
-                self.server.session.start(data)
-            elif self.path == "/stop":
-                self.server.session.stop()
-            else:
-                return self.reply(404, {})
+            self.require_post("http://" + self.headers["Host"])
+            with self.request_body(self.reference_lock) as body:
+                if self.path == "/reference":
+                    return self.upload_reference(body)
+                return self.apply_settings(json_object(body))
+        except RequestError as err:
+            return self.reply(err.status, {"error": str(err)})
         except ValueError as err:
             return self.reply(400, {"error": str(err)})
         except RuntimeError as err:
             return self.reply(409, {"error": str(err)})
         except OSError:
             return self.reply(500, {"error": "設定を保存できません。保存先を確認してください。"})
-        self.reply(200, self.server.session.snapshot())
 
-    def log_message(self, fmt, *args):
-        pass  # Avoid printing a line for each status poll.
+    def upload_reference(self, body):
+        plate = self.headers.get("X-Reference-Plate", "1")
+        if not re.fullmatch("[0-9]{1,3}", plate):
+            raise RequestError(400, "プレート番号を確認してください。")
+        job = unquote(self.headers.get("X-Reference-Job", ""))
+        info = model_reference.register(self.server.session.args.output, body, job, int(plate))
+        return self.reply(200, {"reference": info})
+
+    def apply_settings(self, data):
+        session = self.server.session
+        path = self.path
+        if path in ("/discover", "/stop", "/reference/clear", "/slack-bot/test") and data:
+            raise RequestError()
+        if path == "/discover":
+            return self.discover_printers()
+        if path == "/reference/clear":
+            with self.reference_lock:
+                (session.args.output / model_reference.DB).unlink(missing_ok=True)
+            return self.reply(200, {"reference": None})
+        if path == android_camera.SETTINGS_PATH:
+            return self.reply(200, session.android_camera.configure(data.get("url")))
+        if path == "/slack-events":
+            return self.reply(200, {"notifications": session.update_notifications(data.get("notifications"))})
+        if path == "/slack-bot":
+            return self.reply(200, {"bot": save_token(data.get("token"))})
+        if path == "/slack-bot/test":
+            link = deliver_bot("A1 mini 造形監視Botの接続テストです。")
+            return self.reply(200, {"permalink": link})
+        if path == "/ai-settings":
+            session.update_ai_settings(data)
+            return self.reply(200, {})
+        if path == "/slack-delivery":
+            session.update_slack_delivery(data)
+            return self.reply(200, {})
+        if path == "/ai-detection":
+            session.update_ai_detection(data.get("ai_enabled"))
+        elif path == live_camera.SETTINGS_PATH:
+            session.update_builtin_camera(data.get("builtin_camera_enabled"))
+        elif path == "/start":
+            session.start(data)
+        elif path == "/stop":
+            session.stop()
+        else:
+            raise RequestError(404)
+        return self.reply_status()
+
+    def discover_printers(self):
+        if not self.server.discovery_lock.acquire(blocking=False):
+            raise RequestError(409, "別の画面で検索中です。少し待って再検索してください。")
+        try:
+            printers = discover()
+        except OSError:
+            raise RequestError(503, "LAN検索を開始できません。ネットワークへのアクセスを確認してください。") from None
+        finally:
+            self.server.discovery_lock.release()
+        return self.reply(200, {"printers": printers})
 
 
 def serve(args, run_check, make_tls, check_login, interval, watch=None, camera=None, burst_size=8):
     session = MonitorSession(args, run_check, make_tls, check_login, interval, watch, camera, burst_size)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with MonitorServer(("127.0.0.1", args.port), Handler) as server:
         server.session = session
-        server.reference_lock = threading.Lock()
         server.discovery_lock = threading.Lock()
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"造形監視  {url}", flush=True)
