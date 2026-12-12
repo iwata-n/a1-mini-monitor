@@ -48,14 +48,14 @@ export function renderPreview(preview, paused, enabled) {
   if (ready) {
     const time = new Date(preview.time).toLocaleTimeString('ja-JP');
     status.textContent = (paused ? '印刷一時停止中 · ' : '') + '最終受信 ' + time;
-    if (image.getAttribute('src') === preview.url) return;
+    if (image.getAttribute('src') === '.' + preview.url) return;
     image.onerror = () => {
       image.hidden = true;
       image.removeAttribute('src');
       status.textContent = '映像に再接続しています…';
     };
     image.hidden = false;
-    image.src = preview.url;
+    image.src = '.' + preview.url;
     return;
   }
   image.onerror = null;
@@ -66,7 +66,9 @@ export function renderPreview(preview, paused, enabled) {
     off: '内蔵カメラはOFFです。AI判定と完了写真を休止しています。',
     connecting: 'カメラに接続しています…',
     offline: 'プリンターの接続を待っています。',
-    error: '映像を取得できません。カメラの接続とLAN設定を確認してください。'
+    error: document.body.dataset.camera === 'rtsps'
+      ? '映像を取得できません。本体の「LAN Only Liveview」とLAN接続を確認してください。'
+      : '映像を取得できません。カメラの接続とLAN設定を確認してください。'
   };
   status.textContent = messages[state] || (enabled ? '映像を待っています。' : '印刷開始を待っています。');
 }

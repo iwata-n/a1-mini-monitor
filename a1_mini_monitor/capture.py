@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from .private_files import save_bytes
+from .printers import select
 
 BURST_SIZE = 8
 DEFAULT_ROI = (0.2, 0.25, 0.8, 0.85)
@@ -49,7 +50,11 @@ def read_exact(stream, size, deadline, cancelled=None):
     return bytes(data)
 
 
-def camera_frames(host, serial, code, tls, *, continuous=False, cancelled=None):
+def camera_frames(host, serial, code, tls, *, continuous=False, cancelled=None, printer_model=""):
+    if select(serial, printer_model).camera == "rtsps":
+        from .rtsps import frames
+        yield from frames(host, serial, code, tls, continuous=continuous, cancelled=cancelled)
+        return
     auth = struct.pack("<4I32s32s", 64, 0x3000, 0, 0, b"bblp", code.encode("ascii"))
     with socket.create_connection((host, 6000), timeout=8) as sock:
         if cancelled and cancelled():

@@ -1,4 +1,4 @@
-"""A1 mini print monitor. Run with uv run -m a1_mini_monitor --help."""
+"""Bambu Lab print monitor. Run with uv run -m a1_mini_monitor --help."""
 import argparse
 import getpass
 import http.client
@@ -28,7 +28,8 @@ from .private_files import append_check
 from .lan_codes import resolve
 from .print_events import PrintEvents, PrintProgress, PrintRunTracker, PrintStart, before_layers, changed_job, job_fields, progress
 from .printer_reference import run_id
-from .printer_telemetry import integer
+from .printer_telemetry import integer, normalize_report
+from .printers import BY_NAME, select
 from .preferences import Preferences, post_result, result_text
 from .slack_bot import deliver_bot
 from .telemetry_history import TelemetryHistory
@@ -167,10 +168,11 @@ def watch_events(host, serial, code, tls, output, prefs, webhook, stop, status, 
     except (OSError, ValueError) as err:
         events = None
         status("印刷イベントの保存状態を読み込めません。" + str(err))
+    printer = select(serial, prefs.printer_model)
     runs = PrintRunTracker(output, serial)
     while not stop.is_set():
         messages = queue.Queue()
-        telemetry = PrintProgress(history)
+        telemetry = PrintProgress(history, rack=printer.name == "P3C")
         client = PrinterMQTT(host)
         client.tls_set_context(tls)
         client.username_pw_set("bblp", code)
@@ -199,6 +201,7 @@ def watch_events(host, serial, code, tls, output, prefs, webhook, stop, status, 
             if not isinstance(patch, dict):
                 return
             if patch.get("command") == "push_status":
+                patch = normalize_report(patch, printer)
                 try:
                     patch["_slack_thread"] = runs.observe(patch)
                 except (OSError, ValueError) as err:
@@ -404,16 +407,20 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
     if not prefs.ai_enabled or prefs.builtin_camera_enabled is False:
         return {"time": stamp, "event": "cancelled"}
     guard = start_guard or PrintStart()
+    printer = select(serial, prefs.printer_model)
 
     def read_report():
-        return printer_report(host, serial, code, tls, link=printer_link, cancelled=cancelled)
+        report = printer_report(host, serial, code, tls, link=printer_link, cancelled=cancelled)
+        return normalize_report(report, printer)
 
     def log_event(kind):
         if history is not None:
             event_rows.append((int(time.time()), kind, integer(report.get("layer_num")), integer(report.get("total_layer_num"))))
 
     event_rows = []
-    frames = frames or (lambda: camera_frames(host, serial, code, tls))
+    frames = frames or (lambda: camera_frames(host, serial, code, tls, printer_model=prefs.printer_model))
+    if printer.monitor_only:
+        guard.recheck = None
     pending = guard.recheck
     if pending and (printer_link is None or printer_link.pause_state(pending.ticket) is None):
         guard.recheck = pending = None
@@ -437,20 +444,22 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
     except (OSError, ValueError, EOFError, RuntimeError) as err:
         result = {"event": "printer_error", "error": str(err)}
     android_jpeg = result.pop("_android_jpeg", None)
-    record = {"time": stamp, **result}
+    record = {"time": stamp, "printer_model": printer.name, **result}
     if pending:
         record["recheck"] = True
         if result["event"] not in ("recheck_ended", "cancelled"):
             kind = "recheck_" + result["verdict"] if result["event"] == "inspection" else "recheck_pending"
             log_event(kind)
     if result["event"] == "inspection" and not cancelled():
-        record["progress"] = progress(report)
+        record["progress"] = progress(report, feeder_label=printer.feeder_label)
         suspect = result["verdict"] == "suspect"
         bed_stop = result.get("bed_obstruction", False)
         action = "stop" if bed_stop else prefs.anomaly
         if not pending:
             log_event("anomaly" if suspect else "inspection_" + result["verdict"])
-        if pending and result["verdict"] == "ok":
+        if printer.monitor_only and suspect:
+            record["action_status"] = "監視専用です。印刷状態を本体で確認してください。"
+        elif pending and result["verdict"] == "ok":
             # Consume the authorization before publishing. A lost acknowledgement
             # must never cause another resume command.
             guard.recheck = None
@@ -518,7 +527,9 @@ def monitor_once(host, serial, code, tls, args, prefs=Preferences(), webhook=Non
 
 
 def main():
-    parser = argparse.ArgumentParser(description="A1 mini 印刷監視（10分間隔）")
+    parser = argparse.ArgumentParser(description="Bambu Lab 印刷監視（10分間隔）")
+    parser.add_argument("--printer-model", choices=tuple(BY_NAME), default="",
+                        help="CLI用の機種名。省略時はシリアル番号から判別")
     parser.add_argument("--once", action="store_true", help="1回の確認で終了")
     parser.add_argument("--output", type=Path, default=Path.home() / "a1-print-monitor",
                         help="写真と履歴の保存先")
@@ -545,6 +556,11 @@ def main():
         return serve(args, monitor_once, printer_tls, verify_login, INTERVAL, watch_events, camera_frames, BURST_SIZE)
     if not host or not serial:
         parser.error("BAMBU_IP と BAMBU_SERIAL を設定してください")
+    try:
+        select(serial, args.printer_model)
+    except ValueError as err:
+        parser.error(str(err))
+    prefs = Preferences(printer_model=args.printer_model)
     verify_login()
     code = os.getenv("BAMBU_ACCESS_CODE")
     if not code:
@@ -563,7 +579,7 @@ def main():
     try:
         while True:
             start = time.monotonic()
-            result = monitor_once(host, serial, code, tls, args, start_guard=start_guard, android=android)
+            result = monitor_once(host, serial, code, tls, args, prefs, start_guard=start_guard, android=android)
             if args.once:
                 return 1 if result["event"].endswith("_error") else 0
             delay = 30 if result["event"] in ("startup_wait", "idle", "job_changed") or result.get("startup_check") else INTERVAL

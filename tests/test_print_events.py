@@ -82,7 +82,7 @@ class PrintEventTests(unittest.TestCase):
                            ams={"tray_now": "255"}, bed_target_temper=0)
 
     def tracker(self):
-        return PrintEvents(self.output, "printer", Preferences.parse({"slack_events":True}), None,
+        return PrintEvents(self.output, "030EXAMPLE", Preferences.parse({"slack_events":True}), None,
                            self.capture, lambda: False, Mock())
 
     def test_run_thread_survives_restart_and_cooling_but_not_reprint(self):

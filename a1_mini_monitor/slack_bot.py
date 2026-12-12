@@ -130,7 +130,7 @@ def deliver_bot(message, photo=None, cancelled=lambda: False, *, thread_file=_ST
     if photo_cancelled():
         return text_only()
     ticket, _ = api(token, "files.getUploadURLExternal", {"filename": photo.name, "length": len(jpeg),
-                                                         "alt_txt": "A1 miniの造形写真"})
+                                                         "alt_txt": "プリンターの造形写真"})
     file_id = ticket.get("file_id")
     if not re.fullmatch(r"F[A-Z0-9]+", str(file_id)) or not isinstance(ticket.get("upload_url"), str):
         raise RuntimeError("Slackのファイル転送先を確認できませんでした。")

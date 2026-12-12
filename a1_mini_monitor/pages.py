@@ -1,4 +1,5 @@
 """Compose trusted page fragments and serve only assets named in this manifest."""
+from .printers import MODELS
 from .preferences import NOTIFICATION_EVENTS
 from .resources import WEB_DIR
 
@@ -40,4 +41,7 @@ def settings():
     options = "".join(f'<label class="check"><input type="checkbox" name="notification" value="{key}">{label}</label>'
                       for key, label in NOTIFICATION_EVENTS.items())
     page = _read("settings.html").replace("<!--notification-options-->", options)
+    models = "".join(f'<option value="{p.name}" data-prefix="{p.prefix}" data-camera="{p.camera}">{p.name}</option>'
+                     for p in MODELS)
+    page = page.replace("<!--printer-options-->", models)
     return shell("設定", page.replace("<!--android-camera-settings-->", _read("android-camera-settings.html")))

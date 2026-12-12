@@ -13,6 +13,11 @@ async function refresh(){
     if (!response.ok) throw Error();
     const s = await response.json(), p=s.preview, r=s.last || {};
     const job = s.print_progress || {};
+    const model = s.printer_model || 'Bambu Lab';
+    el('printerName').textContent = model;
+    document.title = model + ' 造形監視';
+    document.body.dataset.camera = s.camera_protocol || '';
+    el('camera').alt = model + ' のライブ映像';
     renderPrinterTelemetry(job, s.phase, s.print_history, s.history_id);
     el('phase').textContent=phases[s.phase] || s.phase;
     const off = s.builtin_camera_enabled === false;

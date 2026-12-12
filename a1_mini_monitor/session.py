@@ -15,6 +15,7 @@ from .openai_inspection import api_key
 from .private_files import save_json
 from .preferences import Preferences, model_names, slack_url
 from .print_events import PrintStart
+from .printers import UNKNOWN, select
 from .printer_link import PrinterLink
 from .printer_reference import AutomaticReference
 from .telemetry_history import TelemetryHistory
@@ -35,13 +36,13 @@ def inspection_delay(result, interval, elapsed, *, login_failed=False, recheck=N
 
 
 class MonitorSession:
-    def __init__(self, args, run_check, make_tls, check_login, interval, watch=None, camera=None, burst_size=8):
+    def __init__(self, args, run_check, make_tls, check_login, interval, watch=None, camera=None, burst_size=8, *, additional=False):
         self.args = args
         self.run_check = run_check
         self.make_tls = make_tls
         self.check_login = check_login
         self.webhook = None
-        self.prefs = Preferences(minutes=interval // 60)
+        self.prefs = Preferences(minutes=interval // 60, ai_enabled=not additional)
         self.models = model_names()
         self.next_check = None
         self.recheck_pending = False
@@ -55,8 +56,8 @@ class MonitorSession:
         self.settings_path = args.output / "printer.json"
         self.android_camera = android_camera.AndroidCamera(
             args.output, interface=os.getenv("A1_ANDROID_CAMERA_INTERFACE"))
-        self.host = os.getenv("BAMBU_IP", "")
-        self.serial = os.getenv("BAMBU_SERIAL", "")
+        self.host = "" if additional else os.getenv("BAMBU_IP", "")
+        self.serial = "" if additional else os.getenv("BAMBU_SERIAL", "")
         self.enabled = False
         if self.settings_path.exists():
             saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
@@ -66,6 +67,10 @@ class MonitorSession:
             if "slack_transport" not in stored and (stored.get("slack_normal") or stored.get("slack_anomaly")):
                 stored["slack_transport"] = "webhook"
             self.prefs = Preferences.parse(stored)
+        # Validate the saved binding before letting another printer share the dashboard.
+        if not isinstance(self.serial, str) or (self.serial and not re.fullmatch(r"[A-Za-z0-9]{1,64}", self.serial)):
+            raise ValueError("保存済みプリンターのシリアル番号を確認してください。")
+        select(self.serial, self.prefs.printer_model)
         self.lock = threading.Lock()
         self.history = TelemetryHistory(self.args.output, self.serial)
         self.history_views_lock = threading.Lock()
@@ -78,6 +83,16 @@ class MonitorSession:
         self.wake_check = threading.Event()
         self.inspection_revision = 0
 
+    @property
+    def printer(self):
+        return select(self.serial, self.prefs.printer_model)
+
+    def summary(self, slot):
+        with self.lock:
+            job = self.print_progress or {}
+            return {"slot": slot, "model": self.printer.name, "phase": self.phase,
+                    "state": job.get("state"), "percent": job.get("percent")}
+
     def snapshot(self, *, view_camera=False):
         with self.lock:
             if view_camera and self.live:
@@ -85,6 +100,9 @@ class MonitorSession:
             progress = self.print_progress
             public_progress = {k: v for k, v in progress.items() if k != "_reference_run"} if progress else None
             state = {
+                "printer_model": self.printer.name,
+                "camera_protocol": self.printer.camera,
+                "monitor_only": self.printer.monitor_only,
                 "print_progress": public_progress,
                 "event_status": self.event_status,
                 "phase": self.phase,
@@ -276,6 +294,10 @@ class MonitorSession:
                 raise ValueError("監視設定を確認してください。")
             prefs = Preferences.parse({"ai_enabled": self.prefs.ai_enabled, **prefs,
                                        "builtin_camera_enabled": self.prefs.builtin_camera_enabled})
+            serial = serial.upper()
+            previous = self.prefs.printer_model if serial == self.serial.upper() else ""
+            printer = select(serial, data.get("printer_model", previous))
+            prefs = replace(prefs, printer_model=printer.name if printer != UNKNOWN else "")
             webhook = None
             if prefs.slack_transport == "webhook" and prefs.notifications:
                 webhook = slack_url(serial, data.get("webhook", ""))
@@ -337,10 +359,12 @@ class MonitorSession:
             tls = self.make_tls()
             if self.camera:
                 def open_frames(cancelled):
-                    return self.camera(host, serial, code, tls, continuous=True, cancelled=cancelled)
+                    return self.camera(host, serial, code, tls, continuous=True, cancelled=cancelled,
+                                       printer_model=self.prefs.printer_model)
                 workers.append(threading.Thread(target=live.run, args=(open_frames,), daemon=True))
             if self.watch:
-                automatic = AutomaticReference(self.args.output, host, serial, code, tls, self.stop_requested)
+                automatic = AutomaticReference(self.args.output, host, serial, code, tls, self.stop_requested,
+                                               bed_mm=self.printer.bed_mm)
                 with self.lock:
                     self.auto_reference = automatic
                 workers.append(threading.Thread(target=automatic.run, daemon=True))

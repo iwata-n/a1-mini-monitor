@@ -7,7 +7,7 @@ function showReference(info) {
   el('referenceClear').hidden = !info;
 }
 async function referenceRequest(path, options) {
-  const response = await fetch(path, options);
+  const response = await fetch('.' + path, options);
   const data = await response.json();
   if (!response.ok) throw Error(data.error || '参照3MFを更新できませんでした。');
   showReference(data.reference);

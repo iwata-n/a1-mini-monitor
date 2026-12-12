@@ -19,7 +19,7 @@ export async function renderReference(version, job, automatic) {
   }
   el('modelCaption').textContent = '参照図を確認中…';
   try {
-    const response = await fetch('/reference/current');
+    const response = await fetch('./reference/current');
     if (!response.ok) throw Error();
     const view = await response.json();
     if (key !== referenceKey) return;

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .printers import BY_NAME
 from .credentials import Keyring, KeyringError
 
 
@@ -34,6 +35,7 @@ class Preferences:
     api_model: str = "gpt-4.1-mini"
     ai_enabled: bool = True
     builtin_camera_enabled: bool | None = None
+    printer_model: str = ""
 
     @classmethod
     def parse(cls, values):
@@ -60,6 +62,8 @@ class Preferences:
             p = cls(**values)
         except TypeError:
             raise ValueError("監視設定を確認してください。") from None
+        if not isinstance(p.printer_model, str) or (p.printer_model and p.printer_model not in BY_NAME):
+            raise ValueError("プリンターの機種を確認してください。")
         if type(p.minutes) is not int or not 1 <= p.minutes <= 1440:
             raise ValueError("監視間隔を1〜1440分で入力してください。")
         if not isinstance(p.model, str) or (p.model and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", p.model)):
@@ -108,7 +112,7 @@ def slack_url(serial, entered):
 
 def result_text(result):
     labels = {"ok": "異常の兆候なし", "suspect": "異常の疑い", "unclear": "判定困難"}
-    heading = "A1 mini · " + ("再確認 · " if result.get("recheck") else "") + labels[result["verdict"]]
+    heading = result.get("printer_model", "Bambu Lab") + " · " + ("再確認 · " if result.get("recheck") else "") + labels[result["verdict"]]
     return "\n".join(filter(None, [heading, result["time"],
                                    result.get("progress"), result.get("model_reference"), result["reason"], result.get("action_status")]))
 

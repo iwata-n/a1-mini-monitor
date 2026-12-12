@@ -6,6 +6,8 @@ import socket
 import time
 from contextlib import ExitStack
 
+from .printers import UNKNOWN, detect
+
 GROUP = "239.255.255.250"
 SERVICE = "urn:bambulab-com:device:3dprinter:1"
 PORTS = (1990, 2021)
@@ -32,8 +34,9 @@ def candidate(packet, sender):
     if ip.is_multicast or ip.is_unspecified or ip.is_loopback:
         return None
     model = headers.get("devmodel.bambu.com", "")
-    if model.upper() == "N1" or serial.startswith("030"):
-        model = "A1 mini"
+    printer = detect(serial, model)
+    if printer != UNKNOWN:
+        model = printer.name
     return {"host": str(ip), "serial": serial, "model": model[:80],
             "name": headers.get("devname.bambu.com", "")[:80]}
 
@@ -78,4 +81,4 @@ def discover(duration=8):
                 printer = candidate(data, ip)
                 if printer:
                     found[printer["serial"]] = printer
-    return sorted(found.values(), key=lambda p: (p["model"] != "A1 mini", p["name"], p["serial"]))
+    return sorted(found.values(), key=lambda p: (p["model"], p["name"], p["serial"]))

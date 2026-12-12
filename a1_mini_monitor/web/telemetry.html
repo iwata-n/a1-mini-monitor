@@ -53,10 +53,11 @@
     <ol id="eventList" aria-labelledby="eventTitle" tabindex="0" hidden></ol>
   </div>
   <div id="instrumentFeeder" hidden>
-    <div class="instrument-row"><h3>AMS Lite</h3><span id="feederSource" class="instrument-caption"></span></div>
+    <div class="instrument-row"><h3 id="feederName">AMS</h3><span id="feederSource" class="instrument-caption"></span></div>
     <ul id="feederSlots" class="instrument-slots" aria-label="スロット別の材料"></ul>
   </div>
   <div id="instrumentStats" class="instrument-stats" hidden>
+    <div hidden><small>庫内温度</small><strong id="chamberReading" class="instrument-numeric"></strong></div>
     <div hidden><small>速度倍率</small><strong id="speedReading" class="instrument-numeric"></strong></div>
     <div hidden><small>Wi-Fi信号</small><strong id="signalReading" class="instrument-numeric"></strong></div>
   </div></div></div>

@@ -1,1 +1,1 @@
-"""A1 mini print monitor."""
+"""Bambu Lab LAN print monitor."""

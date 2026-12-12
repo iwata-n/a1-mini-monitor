@@ -18,7 +18,7 @@
     async function refresh() {
       try {
         if (document.hidden) return;
-        const response = await fetch('/android-camera.jpg', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+        const response = await fetch('./android-camera.jpg', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
         if (document.hidden) return;
         tile.dataset.configured = String(response.status !== 404);
         if (setup) setup.hidden = response.status !== 404;
@@ -49,7 +49,7 @@
     async function update(options) {
       input.disabled = button.disabled = true;
       try {
-        const response = await fetch(path, options);
+        const response = await fetch('.' + path, options);
         const settings = await response.json();
         if (!response.ok) throw Error(settings.error || 'Androidカメラ設定を更新できません。');
         input.value = settings.url;

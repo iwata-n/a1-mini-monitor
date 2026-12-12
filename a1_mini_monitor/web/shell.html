@@ -3,18 +3,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAABlBMVEUAgFv///8IM6fsAAAARElEQVR42mNgQAWMjAz4wagCGinAVI8swggCOBUwMmKVhyhgxCWLJMeI0414ZBmJkWXAazEuj6OYi10B/qAbTVHUUQAACU4Ag8FwoRsAAAAASUVORK5CYII=">
-<title><!--page-title--> · A1 mini</title>
+<title><!--page-title--> · Bambu Lab</title>
 
 <link rel="stylesheet" href="/base.css">
 <script type="module" src="/shell.js"></script>
-<header><div class="topbar"><a class="brand" href="/" aria-label="A1 mini 監視画面">
+<header><div class="topbar"><a class="brand" href="./" aria-label="監視画面">
 <svg aria-hidden="true" viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-<path d="m16 3 12 6.5-12 6.6L4 9.5Z" fill="#99ecc6"/><path d="M4 10v12.5L16 29l12-6.5V10M16 16v13M4 16l12 6.5L28 16"/></svg>A1 mini</a><nav class="topnav" aria-label="メインメニュー">
-<a href="/">監視</a><a href="/#eventHistory">印刷履歴</a><a href="/anomalies">異常写真</a><a href="/settings">設定</a>
-</nav><span id="phase" class="status" role="status">接続中</span></div></header>
+<path d="m16 3 12 6.5-12 6.6L4 9.5Z" fill="#99ecc6"/><path d="M4 10v12.5L16 29l12-6.5V10M16 16v13M4 16l12 6.5L28 16"/></svg><span id="printerName">Bambu Lab</span></a><nav class="topnav" aria-label="メインメニュー">
+<a href="./">監視</a><a href="./#eventHistory">印刷履歴</a><a href="./anomalies">異常写真</a><a href="./settings">設定</a>
+</nav><span id="phase" class="status" role="status">接続中</span></div><nav id="printers" class="printers" aria-label="プリンター一覧" hidden></nav></header>
 <!--page-->
 <dialog id="confirmStop" aria-labelledby="confirmTitle">
-  <form method="dialog"><h2 id="confirmTitle">監視を停止しますか？</h2>
+  <form method="dialog"><h2 id="confirmTitle"><span id="stopTarget"></span>の監視を停止しますか？</h2>
     <p>本体の印刷は続きます。監視を再開するまで、AI判定と印刷の通知は休止します。</p>
     <div class="actions"><button class="secondary" value="cancel" autofocus>戻る</button>
     <button value="stop" class="danger">監視を停止</button></div>

@@ -142,7 +142,7 @@ def gallery(output):
     cards = []
     for name, (_, reason) in sorted(evidence(output).items(), reverse=True):
         date = f"{name[:4]}/{name[4:6]}/{name[6:8]} {name[9:11]}:{name[11:13]}:{name[13:15]}"
-        cards.append(f'<figure><a href="/anomalies/{name}"><img loading="lazy" src="/anomalies/{name}" '
+        cards.append(f'<figure><a href="./anomalies/{name}"><img loading="lazy" src="./anomalies/{name}" '
                      f'alt="{date}の判定写真"></a><figcaption><strong>{date}</strong><br>'
                      f'{html.escape(reason)}</figcaption></figure>')
     content = '<div class="photo-grid">' + "".join(cards) + '</div>' if cards else (

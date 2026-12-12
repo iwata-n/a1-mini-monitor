@@ -62,3 +62,7 @@ dialog::backdrop { background:#071c20b3 }
   main { padding-block:14px 32px }
   .status { font-size:.8rem }
 }
+.printers { display:flex; flex-wrap:wrap; gap:8px; max-width:1280px; margin:auto; padding:0 clamp(14px,4vw,48px) 12px }
+.printers a { border:1px solid var(--line); color:var(--gray); border-radius:9px; padding:9px 14px; text-decoration:none; font-size:.87rem; font-weight:650 }
+.printers a:hover { border-color:var(--teal) }
+.printers [aria-current] { background:var(--mint); border-color:var(--teal); color:var(--teal) }
